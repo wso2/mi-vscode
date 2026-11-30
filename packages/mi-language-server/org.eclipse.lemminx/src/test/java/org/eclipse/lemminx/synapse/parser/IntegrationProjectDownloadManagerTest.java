@@ -710,6 +710,96 @@ public class IntegrationProjectDownloadManagerTest {
     // Helpers
     // -------------------------------------------------------------------------
 
+    // -------------------------------------------------------------------------
+    // downloadDependencies — repositories declared in the project POM
+    // -------------------------------------------------------------------------
+
+    /**
+     * A dependency and its transitive dependency missing locally are fetched from a {@code file://} POM repository.
+     */
+    @Test
+    public void testDependencyFetchedFromFileRepositoryInPom() throws IOException {
+
+        Path remoteRepo = Files.createDirectories(tempHome.resolve("remote-repo"));
+        DependencyDetails transitive = makeDep("com.example", "transitive-lib", "1.0.0", "car");
+        DependencyDetails dep = makeDep("com.example", "hello-lib", "1.0.0", "car");
+        plantInRepository(remoteRepo, dep, dep.getArtifact() + "-1.0.0.car", List.of(transitive));
+        plantInRepository(remoteRepo, transitive, transitive.getArtifact() + "-1.0.0.car", List.of());
+        writeProjectPomWithRepository(remoteRepo.toUri().toString());
+
+        IntegrationProjectDependencyDownloadResult result = IntegrationProjectDownloadManager.downloadDependencies(
+                projectRoot.toString(), List.of(dep), false, tempHome);
+
+        assertTrue(result.getFailedDependencies().isEmpty(), "Failed: " + result.getFailedDependencies());
+        Path downloaded = resolveProjectBaseDir().resolve(Constant.DOWNLOADED);
+        assertTrue(downloaded.resolve(carFileName(dep)).toFile().isFile());
+        assertTrue(downloaded.resolve(carFileName(transitive)).toFile().isFile());
+    }
+
+    /**
+     * A timestamped snapshot is resolved through {@code maven-metadata.xml}.
+     */
+    @Test
+    public void testTimestampedSnapshotFetchedFromFileRepositoryInPom() throws IOException {
+
+        Path remoteRepo = Files.createDirectories(tempHome.resolve("remote-repo"));
+        DependencyDetails dep = makeDep("com.example", "hello-lib", "1.0.0-SNAPSHOT", "car");
+        Path versionDir = plantInRepository(remoteRepo, dep, "hello-lib-1.0.0-20261130.101010-3.car", List.of());
+        Files.writeString(versionDir.resolve("maven-metadata.xml"),
+                "<metadata><versioning><snapshotVersions>"
+                        + "<snapshotVersion><extension>pom</extension><value>1.0.0-20261130.101010-3</value>"
+                        + "</snapshotVersion>"
+                        + "<snapshotVersion><extension>car</extension><value>1.0.0-20261130.101010-3</value>"
+                        + "</snapshotVersion>"
+                        + "</snapshotVersions></versioning></metadata>");
+        writeProjectPomWithRepository(remoteRepo.toUri().toString());
+
+        IntegrationProjectDependencyDownloadResult result = IntegrationProjectDownloadManager.downloadDependencies(
+                projectRoot.toString(), List.of(dep), false, tempHome);
+
+        assertTrue(result.getFailedDependencies().isEmpty(), "Failed: " + result.getFailedDependencies());
+        assertTrue(resolveProjectBaseDir().resolve(Constant.DOWNLOADED).resolve(carFileName(dep)).toFile().isFile());
+    }
+
+    /**
+     * A dependency missing from all repositories is reported as failed.
+     */
+    @Test
+    public void testDependencyMissingFromFileRepositoryInPom_addedToFailedList() throws IOException {
+
+        Path remoteRepo = Files.createDirectories(tempHome.resolve("remote-repo"));
+        writeProjectPomWithRepository(remoteRepo.toUri().toString());
+        DependencyDetails dep = makeDep("com.example", "hello-lib", "1.0.0", "car");
+
+        IntegrationProjectDependencyDownloadResult result = IntegrationProjectDownloadManager.downloadDependencies(
+                projectRoot.toString(), List.of(dep), false, tempHome);
+
+        assertEquals(1, result.getFailedDependencies().size());
+    }
+
+    private Path plantInRepository(Path repository, DependencyDetails dep, String fileName,
+                                   List<DependencyDetails> transitiveDeps) throws IOException {
+
+        Path versionDir = repository.resolve(dep.getGroupId().replace(".", File.separator))
+                .resolve(dep.getArtifact())
+                .resolve(dep.getVersion());
+        Files.createDirectories(versionDir);
+        createZipWithDescriptor(versionDir, fileName, false, transitiveDeps);
+        return versionDir;
+    }
+
+    private void writeProjectPomWithRepository(String repositoryUrl) throws IOException {
+
+        Files.writeString(projectRoot.resolve("pom.xml"),
+                "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n"
+                        + "  <groupId>com.example</groupId>\n"
+                        + "  <artifactId>hello-world</artifactId>\n"
+                        + "  <version>1.0.0</version>\n"
+                        + "  <repositories><repository><id>local-file-repo</id>"
+                        + "<url>" + repositoryUrl + "</url></repository></repositories>\n"
+                        + "</project>\n");
+    }
+
     private DependencyDetails makeDep(String groupId, String artifactId, String version, String type) {
 
         DependencyDetails dep = new DependencyDetails();

@@ -32,6 +32,8 @@ import java.util.List;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
+import org.eclipse.lemminx.customservice.synapse.parser.pom.PomPropertyResolver;
+
 import static org.eclipse.lemminx.customservice.synapse.parser.pom.PomParser.getPomDetails;
 
 public class OverviewPage {
@@ -42,6 +44,9 @@ public class OverviewPage {
     public static OverviewPageDetailsResponse getDetails(String projectUri) {
         OverviewPageDetailsResponse pomDetailsResponse = new OverviewPageDetailsResponse();
         getPomDetails(projectUri, pomDetailsResponse);
+        DependenciesDetails dependenciesDetails = pomDetailsResponse.getDependenciesDetails();
+        PomPropertyResolver.populateResolvedVersions(projectUri, dependenciesDetails.getConnectorDependencies(),
+                dependenciesDetails.getIntegrationProjectDependencies(), dependenciesDetails.getOtherDependencies());
         pomDetailsResponse.setConfigurables(ConfigParser.getConfigDetails(projectUri));
         return pomDetailsResponse;
     }

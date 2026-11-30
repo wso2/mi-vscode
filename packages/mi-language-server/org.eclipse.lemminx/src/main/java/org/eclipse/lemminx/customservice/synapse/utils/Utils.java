@@ -1568,6 +1568,44 @@ public class Utils {
         return sanitizedTag;
     }
 
+    /**
+     * Copies the artifact to the target directory with Maven {@code dependency:copy}, using the project POM and the
+     * user's Maven settings. The file is named {@code artifactId-version.type}.
+     *
+     * @return {@code true} if Maven copied the artifact
+     */
+    public static boolean downloadWithLocalMaven(String groupId, String artifactId, String version, String fileType,
+                                                 File targetDirectory, String projectPath) {
+
+        try {
+            InvocationRequest request = new DefaultInvocationRequest();
+            File projectDirectory = new File(projectPath);
+            request.setPomFile(new File(projectDirectory, Constant.POM));
+            request.setBaseDirectory(projectDirectory);
+            request.setGoals(Collections.singletonList("dependency:copy"));
+            Properties properties = new Properties();
+            properties.setProperty(Constant.ARTIFACT,
+                    String.format("%s:%s:%s:%s", groupId, artifactId, version, fileType));
+            properties.setProperty(Constant.OUTPUT_DIRECTORY, targetDirectory.getAbsolutePath());
+            request.setProperties(properties);
+
+            Invoker invoker = new DefaultInvoker();
+            invoker.setMavenHome(new File(getMavenHome()));
+
+            InvocationResult result = invoker.execute(request);
+            if (result.getExitCode() != 0) {
+                throw new IllegalStateException("Maven build failed. Exit code: " + result.getExitCode(),
+                        result.getExecutionException());
+            }
+            logger.log(Level.INFO, "Dependency downloaded via local maven: " + artifactId);
+            return true;
+        } catch (Exception e) {
+            logger.log(Level.SEVERE, "Error occurred while downloading dependency from local maven: "
+                    + artifactId + "-" + version + ". Error: " + e.getMessage());
+            return false;
+        }
+    }
+
     public static void downloadConnector(String groupId, String artifactId, String version, File targetDirectory,
             String fileType, String projectPath) throws IOException {
 
@@ -1575,39 +1613,19 @@ public class Utils {
             throw new IOException("Failed to create download directory: " + targetDirectory.getAbsolutePath());
         }
 
+        // Default to zip if fileType is not specified
+        String effectiveFileType = StringUtils.isBlank(fileType) ? Constant.ZIP_EXTENSION_NO_DOT : fileType;
+
         boolean useLocalMaven = false;
         if (StringUtils.isNotBlank(projectPath)) {
             useLocalMaven = useLocalMaven(projectPath);
         }
 
-        if (useLocalMaven) {
-            try {
-                InvocationRequest request = new DefaultInvocationRequest();
-                request.setPomFile(new File(Constant.POM));
-                request.setGoals(Collections.singletonList("dependency:copy"));
-                Properties properties = new Properties();
-                properties.setProperty(Constant.ARTIFACT,
-                        String.format("%s:%s:%s:%s", groupId, artifactId, version, Constant.ZIP_EXTENSION_NO_DOT));
-                properties.setProperty(Constant.OUTPUT_DIRECTORY, targetDirectory.getAbsolutePath());
-                request.setProperties(properties);
-
-                Invoker invoker = new DefaultInvoker();
-                invoker.setMavenHome(new File(getMavenHome()));
-
-                InvocationResult result = invoker.execute(request);
-                if (result.getExitCode() != 0) {
-                    throw new IllegalStateException("Maven build failed. Exit code: " + result.getExitCode(), result.getExecutionException());
-                }
-                logger.log(Level.INFO, "Dependency downloaded via local maven: " + artifactId);
-                return;
-            } catch (Exception e) {
-                logger.log(Level.SEVERE, "Error occurred while downloading dependency from local maven: "
-                        + artifactId + "-" + version + ". Error: " + e.getMessage());
-            }
+        if (useLocalMaven && downloadWithLocalMaven(groupId, artifactId, version, effectiveFileType, targetDirectory,
+                projectPath)) {
+            return;
         }
 
-        // Default to zip if fileType is not specified
-        String effectiveFileType = StringUtils.isEmpty(fileType) ? Constant.ZIP_EXTENSION_NO_DOT : fileType;
         String urlString = String.format("https://maven.wso2.org/nexus/content/groups/public/%s/%s/%s/%s-%s.%s",
                 groupId.replace(".", "/"), artifactId, version, artifactId, version, effectiveFileType);
         File targetFile = new File(targetDirectory, String.format("%s-%s.%s", artifactId, version, effectiveFileType));

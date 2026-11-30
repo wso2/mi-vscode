@@ -1,0 +1,403 @@
+/*
+ * Copyright (c) 2026, WSO2 LLC. (http://www.wso2.com).
+ *
+ * All rights reserved. This program and the accompanying materials
+ * are made available under the terms of the Eclipse Public License v2.0
+ * which accompanies this distribution, and is available at
+ * http://www.eclipse.org/legal/epl-v20.html
+ *
+ * SPDX-License-Identifier: EPL-2.0
+ *
+ * Contributors:
+ *     WSO2 LLC - support for WSO2 Micro Integrator Configuration
+ */
+package org.eclipse.lemminx.customservice.synapse.parser.pom;
+
+import org.apache.commons.lang3.StringUtils;
+import org.eclipse.lemminx.customservice.synapse.parser.Constants;
+import org.eclipse.lemminx.customservice.synapse.parser.DependencyDetails;
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+import org.w3c.dom.Node;
+import org.w3c.dom.NodeList;
+
+import javax.xml.parsers.DocumentBuilder;
+import javax.xml.parsers.DocumentBuilderFactory;
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Resolves Maven property references (e.g. {@code ${project.version}}) using the POM, its local parents
+ * and {@code .mvn/maven.config}.
+ */
+public class PomPropertyResolver {
+
+    private static final Logger LOGGER = Logger.getLogger(PomPropertyResolver.class.getName());
+    private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\{([^}]+)}");
+    private static final Pattern MAVEN_CONFIG_PROPERTY = Pattern.compile("^-D([^=\\s]+)=(.*)$");
+    private static final String PARENT = "parent";
+    private static final String RELATIVE_PATH = "relativePath";
+    private static final String DEFAULT_RELATIVE_PATH = ".." + File.separator + Constants.POM_FILE;
+    private static final String MVN_DIR = ".mvn";
+    private static final String MAVEN_CONFIG = "maven.config";
+    private static final int MAX_PARENT_DEPTH = 20;
+    private static final int MAX_RESOLVE_ITERATIONS = 10;
+
+    private static final String REPOSITORIES = "repositories";
+    private static final String REPOSITORY = "repository";
+    private static final String URL = "url";
+    private static final String ENV_PREFIX = "env.";
+
+    private final Map<String, String> properties;
+    private final List<String> rawRepositoryUrls;
+
+    private PomPropertyResolver(Map<String, String> properties, List<String> rawRepositoryUrls) {
+
+        this.properties = properties;
+        this.rawRepositoryUrls = rawRepositoryUrls;
+    }
+
+    /**
+     * Creates a resolver for the POM located in the given project directory.
+     *
+     * @param projectPath the project directory containing the pom.xml
+     * @return the resolver; never {@code null}
+     */
+    public static PomPropertyResolver forProject(String projectPath) {
+
+        // System properties and ${env.X} have the lowest precedence.
+        Map<String, String> properties = new HashMap<>();
+        System.getProperties().forEach((key, value) -> properties.put(String.valueOf(key), String.valueOf(value)));
+        System.getenv().forEach((key, value) -> properties.put(ENV_PREFIX + key, value));
+        List<String> repositoryUrls = new ArrayList<>();
+        File pomFile = new File(projectPath, Constants.POM_FILE);
+        if (pomFile.isFile()) {
+            try {
+                collectProperties(pomFile, properties, repositoryUrls, new HashSet<>(), 0);
+            } catch (Exception e) {
+                LOGGER.log(Level.WARNING, "Error collecting properties from POM " + pomFile + ": " + e.getMessage());
+            }
+            // -D properties in .mvn/maven.config have the highest precedence.
+            properties.putAll(readMavenConfigProperties(pomFile.getParentFile()));
+        }
+        return new PomPropertyResolver(properties, repositoryUrls);
+    }
+
+    /**
+     * Returns the resolved {@code <repositories>} URLs of the POM, followed by those of its parents.
+     *
+     * @return the repository URLs
+     */
+    public List<String> getRepositoryUrls() {
+
+        Set<String> urls = new LinkedHashSet<>();
+        for (String rawUrl : rawRepositoryUrls) {
+            String url = resolve(rawUrl);
+            if (StringUtils.isNotBlank(url) && !hasPlaceholder(url)) {
+                urls.add(url.trim());
+            } else {
+                LOGGER.log(Level.WARNING, "Skipping repository with unresolved URL: " + rawUrl);
+            }
+        }
+        return new ArrayList<>(urls);
+    }
+
+    /**
+     * Resolves the groupId, artifactId and version of the given dependencies in place.
+     *
+     * @param projectPath  the project directory containing the pom.xml
+     * @param dependencies the dependencies to resolve
+     */
+    public static void resolveDependencies(String projectPath, List<DependencyDetails> dependencies) {
+
+        if (dependencies == null || dependencies.isEmpty()) {
+            return;
+        }
+        PomPropertyResolver resolver = null;
+        for (DependencyDetails dependency : dependencies) {
+            if (!hasPlaceholder(dependency.getGroupId()) && !hasPlaceholder(dependency.getArtifact())
+                    && !hasPlaceholder(dependency.getVersion())) {
+                continue;
+            }
+            if (resolver == null) {
+                resolver = forProject(projectPath);
+            }
+            dependency.setGroupId(resolver.resolve(dependency.getGroupId()));
+            dependency.setArtifact(resolver.resolve(dependency.getArtifact()));
+            dependency.setVersion(resolver.resolve(dependency.getVersion()));
+        }
+    }
+
+    /**
+     * Sets the resolved version on the given dependencies, keeping the declared version unchanged.
+     *
+     * @param projectPath     the project directory containing the pom.xml
+     * @param dependencyLists the dependency lists to populate
+     */
+    @SafeVarargs
+    public static void populateResolvedVersions(String projectPath, List<DependencyDetails>... dependencyLists) {
+
+        PomPropertyResolver resolver = null;
+        for (List<DependencyDetails> dependencies : dependencyLists) {
+            if (dependencies == null) {
+                continue;
+            }
+            for (DependencyDetails dependency : dependencies) {
+                String version = dependency.getVersion();
+                if (hasPlaceholder(version)) {
+                    if (resolver == null) {
+                        resolver = forProject(projectPath);
+                    }
+                    version = resolver.resolve(version);
+                }
+                dependency.setResolvedVersion(version);
+            }
+        }
+    }
+
+    /**
+     * Replaces known {@code ${...}} placeholders in the given value.
+     *
+     * @param value the value to resolve
+     * @return the resolved value
+     */
+    public String resolve(String value) {
+
+        if (!hasPlaceholder(value)) {
+            return value;
+        }
+        String current = value;
+        for (int i = 0; i < MAX_RESOLVE_ITERATIONS && hasPlaceholder(current); i++) {
+            Matcher matcher = PLACEHOLDER.matcher(current);
+            StringBuilder result = new StringBuilder();
+            boolean changed = false;
+            while (matcher.find()) {
+                String replacement = properties.get(matcher.group(1).trim());
+                if (replacement != null) {
+                    changed = true;
+                    matcher.appendReplacement(result, Matcher.quoteReplacement(replacement));
+                } else {
+                    matcher.appendReplacement(result, Matcher.quoteReplacement(matcher.group()));
+                }
+            }
+            matcher.appendTail(result);
+            current = result.toString();
+            if (!changed) {
+                break;
+            }
+        }
+        return current;
+    }
+
+    private static boolean hasPlaceholder(String value) {
+
+        return value != null && value.contains("${");
+    }
+
+    /**
+     * Collects properties and repositories from the POM and its parents; child values override parent ones.
+     */
+    private static void collectProperties(File pomFile, Map<String, String> properties, List<String> repositoryUrls,
+                                          Set<String> visited, int depth) throws Exception {
+
+        String canonicalPath = pomFile.getCanonicalPath();
+        if (depth > MAX_PARENT_DEPTH || !visited.add(canonicalPath)) {
+            return;
+        }
+        Element project = parse(pomFile).getDocumentElement();
+        Element parent = getChild(project, PARENT);
+
+        String parentGroupId = null;
+        String parentArtifactId = null;
+        String parentVersion = null;
+        if (parent != null) {
+            parentGroupId = getChildText(parent, Constants.GROUP_ID);
+            parentArtifactId = getChildText(parent, Constants.ARTIFACT_ID);
+            parentVersion = getChildText(parent, Constants.VERSION);
+            File parentPom = getLocalParentPom(pomFile, parent, parentArtifactId);
+            if (parentPom != null) {
+                collectProperties(parentPom, properties, repositoryUrls, visited, depth + 1);
+            }
+        }
+
+        // This POM's repositories go before its parents'.
+        repositoryUrls.addAll(0, getRepositoryUrls(project));
+
+        Element propertiesElement = getChild(project, Constants.PROPERTIES);
+        if (propertiesElement != null) {
+            NodeList children = propertiesElement.getChildNodes();
+            for (int i = 0; i < children.getLength(); i++) {
+                Node child = children.item(i);
+                if (child.getNodeType() == Node.ELEMENT_NODE) {
+                    properties.put(getName(child), child.getTextContent().trim());
+                }
+            }
+        }
+
+        String groupId = StringUtils.defaultIfBlank(getChildText(project, Constants.GROUP_ID), parentGroupId);
+        String artifactId = getChildText(project, Constants.ARTIFACT_ID);
+        String version = StringUtils.defaultIfBlank(getChildText(project, Constants.VERSION), parentVersion);
+        putIfNotBlank(properties, "project.groupId", groupId);
+        putIfNotBlank(properties, "project.artifactId", artifactId);
+        putIfNotBlank(properties, "project.version", version);
+        putIfNotBlank(properties, "pom.version", version);
+        putIfNotBlank(properties, "version", version);
+        putIfNotBlank(properties, "project.parent.groupId", parentGroupId);
+        putIfNotBlank(properties, "project.parent.artifactId", parentArtifactId);
+        putIfNotBlank(properties, "project.parent.version", parentVersion);
+        putIfNotBlank(properties, "project.basedir", pomFile.getParentFile().getAbsolutePath());
+        putIfNotBlank(properties, "basedir", pomFile.getParentFile().getAbsolutePath());
+    }
+
+    private static List<String> getRepositoryUrls(Element project) {
+
+        List<String> urls = new ArrayList<>();
+        Element repositories = getChild(project, REPOSITORIES);
+        if (repositories == null) {
+            return urls;
+        }
+        NodeList children = repositories.getChildNodes();
+        for (int i = 0; i < children.getLength(); i++) {
+            Node child = children.item(i);
+            if (child.getNodeType() == Node.ELEMENT_NODE && REPOSITORY.equals(getName(child))) {
+                String url = getChildText((Element) child, URL);
+                if (StringUtils.isNotBlank(url)) {
+                    urls.add(url);
+                }
+            }
+        }
+        return urls;
+    }
+
+    /**
+     * Finds the parent POM via {@code relativePath}, if its artifactId matches.
+     */
+    private static File getLocalParentPom(File pomFile, Element parent, String parentArtifactId) {
+
+        Element relativePathElement = getChild(parent, RELATIVE_PATH);
+        String relativePath;
+        if (relativePathElement == null) {
+            relativePath = DEFAULT_RELATIVE_PATH;
+        } else {
+            relativePath = relativePathElement.getTextContent().trim();
+            if (relativePath.isEmpty()) {
+                // An empty <relativePath/> disables the local lookup.
+                return null;
+            }
+        }
+        File candidate = pomFile.getParentFile().toPath().resolve(relativePath).normalize().toFile();
+        if (candidate.isDirectory()) {
+            candidate = new File(candidate, Constants.POM_FILE);
+        }
+        if (!candidate.isFile()) {
+            return null;
+        }
+        try {
+            String candidateArtifactId = getChildText(parse(candidate).getDocumentElement(), Constants.ARTIFACT_ID);
+            if (parentArtifactId != null && !parentArtifactId.equals(candidateArtifactId)) {
+                LOGGER.log(Level.FINE, "POM at " + candidate + " does not match the declared parent " +
+                        parentArtifactId);
+                return null;
+            }
+        } catch (Exception e) {
+            LOGGER.log(Level.WARNING, "Error reading parent POM " + candidate + ": " + e.getMessage());
+            return null;
+        }
+        return candidate;
+    }
+
+    /**
+     * Reads {@code -Dkey=value} entries from the nearest {@code .mvn/maven.config}.
+     */
+    private static Map<String, String> readMavenConfigProperties(File startDirectory) {
+
+        Map<String, String> result = new HashMap<>();
+        File directory = startDirectory;
+        while (directory != null) {
+            File mvnDir = new File(directory, MVN_DIR);
+            if (mvnDir.isDirectory()) {
+                Path config = mvnDir.toPath().resolve(MAVEN_CONFIG);
+                if (Files.isRegularFile(config)) {
+                    try {
+                        String content = Files.readString(config);
+                        for (String token : content.split("\\s+")) {
+                            Matcher matcher = MAVEN_CONFIG_PROPERTY.matcher(token.trim());
+                            if (matcher.matches()) {
+                                result.put(matcher.group(1), stripQuotes(matcher.group(2)));
+                            }
+                        }
+                    } catch (IOException e) {
+                        LOGGER.log(Level.WARNING, "Error reading " + config + ": " + e.getMessage());
+                    }
+                }
+                break;
+            }
+            directory = directory.getParentFile();
+        }
+        return result;
+    }
+
+    private static String stripQuotes(String value) {
+
+        if (value.length() >= 2 && ((value.startsWith("\"") && value.endsWith("\""))
+                || (value.startsWith("'") && value.endsWith("'")))) {
+            return value.substring(1, value.length() - 1);
+        }
+        return value;
+    }
+
+    private static Document parse(File file) throws Exception {
+
+        DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+        factory.setNamespaceAware(false);
+        factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        DocumentBuilder builder = factory.newDocumentBuilder();
+        return builder.parse(file);
+    }
+
+    private static Element getChild(Element parent, String name) {
+
+        if (parent == null) {
+            return null;
+        }
+        NodeList children = parent.getChildNodes();
+        for (int i = 0; i < children.getLength(); i++) {
+            Node child = children.item(i);
+            if (child.getNodeType() == Node.ELEMENT_NODE && name.equals(getName(child))) {
+                return (Element) child;
+            }
+        }
+        return null;
+    }
+
+    private static String getChildText(Element parent, String name) {
+
+        Element child = getChild(parent, name);
+        return child != null ? child.getTextContent().trim() : null;
+    }
+
+    private static String getName(Node node) {
+
+        return node.getLocalName() != null ? node.getLocalName() : node.getNodeName();
+    }
+
+    private static void putIfNotBlank(Map<String, String> properties, String key, String value) {
+
+        if (StringUtils.isNotBlank(value)) {
+            properties.put(key, value);
+        }
+    }
+}

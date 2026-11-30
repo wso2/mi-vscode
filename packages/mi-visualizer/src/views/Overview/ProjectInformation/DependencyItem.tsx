@@ -289,6 +289,10 @@ export function DependencyItem(props: DependencyItemProps) {
 
     const latestVersion = findLatestVersion();
 
+    // Show the resolved value of property references such as ${project.version} and the edit form keeps the reference.
+    const displayVersion = dependency.resolvedVersion || dependency.version;
+    const isVersionReference = displayVersion !== dependency.version;
+
     const handleEditDependencyClick = () => {
         reset({ groupId: dependency.groupId, artifact: dependency.artifact, version: dependency.version });
         setIsEditFormOpen(true);
@@ -550,11 +554,17 @@ export function DependencyItem(props: DependencyItemProps) {
                                 </div>
                                 {dependency.version && (
                                     <DependencyField>
-                                        <span className="value">{dependency.version}</span>
+                                        {isVersionReference ? (
+                                            <Tooltip content={`Declared as ${dependency.version}`}>
+                                                <span className="value">{displayVersion}</span>
+                                            </Tooltip>
+                                        ) : (
+                                            <span className="value">{displayVersion}</span>
+                                        )}
                                     </DependencyField>
                                 )}
                                 {driverData?.omit && <OmittedBadge>omitted</OmittedBadge>}
-                                {latestVersion && compareVersions(latestVersion, dependency.version) > 0 && (
+                                {latestVersion && compareVersions(latestVersion, displayVersion) > 0 && (
                                     <div style={{ display: 'flex', gap: '5px', alignItems: 'center' }}>
                                         <Tooltip content="A new version is available">
                                             <div style={{ display: 'flex', alignItems: 'center' }}>
