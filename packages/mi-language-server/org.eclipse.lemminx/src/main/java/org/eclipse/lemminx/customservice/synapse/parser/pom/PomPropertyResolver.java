@@ -16,13 +16,11 @@ package org.eclipse.lemminx.customservice.synapse.parser.pom;
 import org.apache.commons.lang3.StringUtils;
 import org.eclipse.lemminx.customservice.synapse.parser.Constants;
 import org.eclipse.lemminx.customservice.synapse.parser.DependencyDetails;
-import org.w3c.dom.Document;
+import org.eclipse.lemminx.customservice.synapse.utils.Utils;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
 
-import javax.xml.parsers.DocumentBuilder;
-import javax.xml.parsers.DocumentBuilderFactory;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -46,7 +44,11 @@ public class PomPropertyResolver {
 
     private static final Logger LOGGER = Logger.getLogger(PomPropertyResolver.class.getName());
     private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\{([^}]+)}");
-    private static final Pattern MAVEN_CONFIG_PROPERTY = Pattern.compile("^-D([^=\\s]+)=(.*)$");
+    // Matches -Dname=value. The value is optional: Maven treats -Dname as -Dname=true.
+    private static final Pattern MAVEN_CONFIG_PROPERTY = Pattern.compile("^-D([^=\\s]+)(?:=(.*))?$");
+    // Splits a maven.config line before each option, so values may contain spaces (Maven 3.9+)
+    // and older configs with several options on one line still work.
+    private static final Pattern MAVEN_CONFIG_OPTION_SEPARATOR = Pattern.compile("\\s+(?=-)");
     private static final String PARENT = "parent";
     private static final String RELATIVE_PATH = "relativePath";
     private static final String DEFAULT_RELATIVE_PATH = ".." + File.separator + Constants.POM_FILE;
@@ -117,9 +119,10 @@ public class PomPropertyResolver {
             String url = resolve(repository.url);
             if (StringUtils.isBlank(url) || hasPlaceholder(url)) {
                 LOGGER.log(Level.WARNING, "Skipping repository with unresolved URL: " + repository.url);
-            } else if (declarations.add(repository.id + " " + url.trim())) {
-                result.add(new MavenRepository(repository.id, url.trim(), isEnabled(repository.releasesEnabled),
-                        isEnabled(repository.snapshotsEnabled)));
+            } else if (declarations.add(resolve(repository.id) + " " + url.trim())) {
+                // The id is resolved so it matches servers and mirrors in settings.xml.
+                result.add(new MavenRepository(resolve(repository.id), url.trim(),
+                        isEnabled(repository.releasesEnabled), isEnabled(repository.snapshotsEnabled)));
             }
         }
         return result;
@@ -233,7 +236,7 @@ public class PomPropertyResolver {
         if (depth > MAX_PARENT_DEPTH || !visited.add(canonicalPath)) {
             return;
         }
-        Element project = parse(pomFile).getDocumentElement();
+        Element project = Utils.newSecureDocumentBuilder().parse(pomFile).getDocumentElement();
         Element parent = getChild(project, PARENT);
 
         String parentGroupId = null;
@@ -275,7 +278,9 @@ public class PomPropertyResolver {
         String artifactId = getChildText(project, Constants.ARTIFACT_ID);
         String version = StringUtils.defaultIfBlank(getChildText(project, Constants.VERSION), parentVersion);
         putIfNotBlank(properties, "project.groupId", groupId);
+        putIfNotBlank(properties, "pom.groupId", groupId);
         putIfNotBlank(properties, "project.artifactId", artifactId);
+        putIfNotBlank(properties, "pom.artifactId", artifactId);
         putIfNotBlank(properties, PROJECT_VERSION, version);
         putIfNotBlank(properties, "pom.version", version);
         putIfNotBlank(properties, "project.parent.groupId", parentGroupId);
@@ -339,7 +344,7 @@ public class PomPropertyResolver {
             return null;
         }
         try {
-            Element candidateProject = parse(candidate).getDocumentElement();
+            Element candidateProject = Utils.newSecureDocumentBuilder().parse(candidate).getDocumentElement();
             Element candidateParent = getChild(candidateProject, PARENT);
             String candidateGroupId = StringUtils.defaultIfBlank(getChildText(candidateProject, Constants.GROUP_ID),
                     getChildText(candidateParent, Constants.GROUP_ID));
@@ -390,10 +395,12 @@ public class PomPropertyResolver {
                             if (line.trim().startsWith("#")) {
                                 continue;
                             }
-                            for (String token : line.split("\\s+")) {
-                                Matcher matcher = MAVEN_CONFIG_PROPERTY.matcher(token.trim());
+                            for (String option : MAVEN_CONFIG_OPTION_SEPARATOR.split(line.trim())) {
+                                Matcher matcher = MAVEN_CONFIG_PROPERTY.matcher(option.trim());
                                 if (matcher.matches()) {
-                                    result.put(matcher.group(1), stripQuotes(matcher.group(2)));
+                                    String value = matcher.group(2);
+                                    result.put(matcher.group(1),
+                                            value == null ? Boolean.TRUE.toString() : stripQuotes(value.trim()));
                                 }
                             }
                         }
@@ -415,15 +422,6 @@ public class PomPropertyResolver {
             return value.substring(1, value.length() - 1);
         }
         return value;
-    }
-
-    private static Document parse(File file) throws Exception {
-
-        DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
-        factory.setNamespaceAware(false);
-        factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
-        DocumentBuilder builder = factory.newDocumentBuilder();
-        return builder.parse(file);
     }
 
     private static Element getChild(Element parent, String name) {

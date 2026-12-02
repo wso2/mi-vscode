@@ -60,6 +60,7 @@ public class ConnectorDownloadManagerTest {
         utilsMock = mockStatic(Utils.class);
         // Keep tests offline: remote POM repositories (e.g. WSO2 Nexus in test poms) are skipped with local Maven.
         utilsMock.when(() -> Utils.useLocalMaven(any())).thenReturn(true);
+        utilsMock.when(Utils::newSecureDocumentBuilder).thenCallRealMethod();
         ConnectorHolder.getInstance().clearConnectors();
     }
 

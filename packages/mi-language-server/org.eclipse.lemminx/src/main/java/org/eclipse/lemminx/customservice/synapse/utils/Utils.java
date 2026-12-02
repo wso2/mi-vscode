@@ -117,6 +117,7 @@ import javax.imageio.ImageIO;
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.parsers.ParserConfigurationException;
 import javax.xml.transform.OutputKeys;
 import javax.xml.transform.Transformer;
 import javax.xml.transform.TransformerFactory;
@@ -1764,13 +1765,20 @@ public class Utils {
                         + connection.getResponseMessage());
             }
 
-            try (BufferedInputStream in = new BufferedInputStream(connection.getInputStream());
-                 FileOutputStream fileOutputStream = new FileOutputStream(targetFile)) {
-                byte[] dataBuffer = new byte[1024];
-                int bytesRead;
-                while ((bytesRead = in.read(dataBuffer, 0, 1024)) != -1) {
-                    fileOutputStream.write(dataBuffer, 0, bytesRead);
+            // Download to a temporary file so a failed transfer never leaves a partial file at the target.
+            Path tempFile = Files.createTempFile(targetDirectory.toPath(), targetFile.getName(), ".part");
+            try {
+                try (BufferedInputStream in = new BufferedInputStream(connection.getInputStream());
+                     FileOutputStream fileOutputStream = new FileOutputStream(tempFile.toFile())) {
+                    byte[] dataBuffer = new byte[1024];
+                    int bytesRead;
+                    while ((bytesRead = in.read(dataBuffer, 0, 1024)) != -1) {
+                        fileOutputStream.write(dataBuffer, 0, bytesRead);
+                    }
                 }
+                Files.move(tempFile, targetFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            } finally {
+                Files.deleteIfExists(tempFile);
             }
         } catch (FileNotFoundException notFound) {
             throw notFound;
@@ -1925,6 +1933,22 @@ public class Utils {
 
         logger.log(Level.WARNING, "Could not determine Maven home.");
         return mavenHome;
+    }
+
+    /**
+     * Creates an XML parser hardened against XXE attacks.
+     */
+    public static DocumentBuilder newSecureDocumentBuilder() throws ParserConfigurationException {
+
+        DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+        factory.setNamespaceAware(false);
+        factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
+        factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+        factory.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
+        factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+        factory.setExpandEntityReferences(false);
+        return factory.newDocumentBuilder();
     }
 
     public static boolean useLocalMaven(String projectPath) {

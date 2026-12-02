@@ -13,11 +13,11 @@
  */
 package org.eclipse.lemminx.customservice.synapse.parser.pom;
 
+import org.eclipse.lemminx.customservice.synapse.utils.Utils;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.w3c.dom.NodeList;
 
-import javax.xml.parsers.DocumentBuilderFactory;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -106,7 +106,9 @@ public class MavenRepositoryFetcher {
     private static boolean fetchFromRepository(String repositoryUrl, String groupId, String artifactId,
                                                String version, String type, File targetFile) throws IOException {
 
-        String versionDir = groupId.replace('.', '/') + "/" + artifactId + "/" + version + "/";
+        // Timestamped snapshots are stored under the -SNAPSHOT directory.
+        String versionDir = groupId.replace('.', '/') + "/" + artifactId + "/" + MavenRepository.getBaseVersion(version)
+                + "/";
         String baseFileName = artifactId + "-" + version + "." + type;
         if (copyArtifact(repositoryUrl, versionDir + baseFileName, targetFile)) {
             return true;
@@ -150,9 +152,7 @@ public class MavenRepositoryFetcher {
             if (inputStream == null) {
                 return null;
             }
-            DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
-            factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
-            Document document = factory.newDocumentBuilder().parse(inputStream);
+            Document document = Utils.newSecureDocumentBuilder().parse(inputStream);
             NodeList snapshotVersions = document.getElementsByTagName("snapshotVersion");
             for (int i = 0; i < snapshotVersions.getLength(); i++) {
                 Element snapshotVersion = (Element) snapshotVersions.item(i);

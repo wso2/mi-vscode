@@ -13,6 +13,7 @@
  */
 package org.eclipse.lemminx.customservice.synapse.parser.pom;
 
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -21,7 +22,7 @@ import java.util.regex.Pattern;
 public final class MavenRepository {
 
     // A deployed snapshot, e.g. 1.0.0-20260101.101010-3
-    private static final Pattern TIMESTAMPED_SNAPSHOT = Pattern.compile("^.*-\\d{8}\\.\\d{6}-\\d+$");
+    private static final Pattern TIMESTAMPED_SNAPSHOT = Pattern.compile("^(.*)-\\d{8}\\.\\d{6}-\\d+$");
     private static final String SNAPSHOT = "SNAPSHOT";
 
     private final String id;
@@ -69,5 +70,15 @@ public final class MavenRepository {
 
         return version != null && (version.regionMatches(true, version.length() - SNAPSHOT.length(), SNAPSHOT, 0,
                 SNAPSHOT.length()) || TIMESTAMPED_SNAPSHOT.matcher(version).matches());
+    }
+
+    /**
+     * Returns the directory version: {@code 1.0.0-SNAPSHOT} for a timestamped snapshot such as
+     * {@code 1.0.0-20260101.101010-3}, otherwise the version itself.
+     */
+    static String getBaseVersion(String version) {
+
+        Matcher matcher = TIMESTAMPED_SNAPSHOT.matcher(version);
+        return matcher.matches() ? matcher.group(1) + "-" + SNAPSHOT : version;
     }
 }
