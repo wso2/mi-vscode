@@ -206,20 +206,24 @@ public class DependencyDownloadManager {
 
     public static DependencyStatusResponse getDependencyStatusList(String projectPath) {
         OverviewPageDetailsResponse pomDetailsResponse = getResolvedPomDetails(projectPath);
-        List<DependencyDetails> dependencies = new ArrayList<>(
-                pomDetailsResponse.getDependenciesDetails().getConnectorDependencies()
-        );
-        dependencies.addAll(pomDetailsResponse.getDependenciesDetails().getIntegrationProjectDependencies());
         List<DependencyDetails> downloadedDependencies = new ArrayList<>();
         List<DependencyDetails> pendingDependencies = new ArrayList<>();
         String projectId = new File(projectPath).getName() + "_" + Utils.getHash(projectPath);
         File directory = Path.of(System.getProperty(Constant.USER_HOME), Constant.WSO2_MI, Constant.CONNECTORS,
                 projectId).toFile();
         File downloadDirectory = Path.of(directory.getAbsolutePath(), Constant.DOWNLOADED).toFile();
-        for (DependencyDetails dependency : dependencies) {
+        for (DependencyDetails dependency : pomDetailsResponse.getDependenciesDetails().getConnectorDependencies()) {
             File connector = Path.of(downloadDirectory.getAbsolutePath(),
                     dependency.getArtifact() + Constant.HYPHEN + dependency.getVersion() + Constant.DOT + dependency.getType()).toFile();
             if (connector.exists() && connector.isFile()) {
+                downloadedDependencies.add(dependency);
+            } else {
+                pendingDependencies.add(dependency);
+            }
+        }
+        for (DependencyDetails dependency :
+                pomDetailsResponse.getDependenciesDetails().getIntegrationProjectDependencies()) {
+            if (IntegrationProjectDownloadManager.isDownloaded(projectPath, dependency)) {
                 downloadedDependencies.add(dependency);
             } else {
                 pendingDependencies.add(dependency);

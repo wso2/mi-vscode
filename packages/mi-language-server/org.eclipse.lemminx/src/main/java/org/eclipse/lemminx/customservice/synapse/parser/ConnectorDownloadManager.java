@@ -87,10 +87,9 @@ public class ConnectorDownloadManager {
         deleteRemovedConnectors(downloadDirectory, dependencies, projectPath);
         List<String> failedDependencies = new ArrayList<>();
         List<String> fromIntegrationProjectDependencies = new ArrayList<>();
-        // When local Maven is enabled, http(s) repositories are left to Maven so that
-        // settings.xml credentials and mirrors apply.
+        // With local Maven, http(s) repositories are left to Maven so settings.xml applies.
         boolean useLocalMaven = Utils.useLocalMaven(projectPath);
-        List<String> repositoryUrls = PomPropertyResolver.forProject(projectPath).getRepositoryUrls().stream()
+        List<String> repositoryUrls = PomPropertyResolver.loadFromProjectPom(projectPath).getRepositoryUrls().stream()
                 .filter(url -> !useLocalMaven || MavenRepositoryFetcher.isFileRepository(url))
                 .collect(Collectors.toList());
 

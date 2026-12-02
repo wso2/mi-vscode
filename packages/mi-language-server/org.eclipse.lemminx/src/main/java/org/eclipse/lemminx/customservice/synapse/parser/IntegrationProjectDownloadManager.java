@@ -158,20 +158,18 @@ public class IntegrationProjectDownloadManager {
         List<String> versioningMismatchDependencies = new ArrayList<>();
         Set<String> visitedDependencies = new HashSet<>();
         Set<String> resolvedDependencies = new HashSet<>();
-        // Used when a dependency is not in the local Maven repository. With local Maven enabled, remote
-        // repositories are left to Maven so that settings.xml credentials and mirrors apply.
+        // With local Maven, http(s) repositories are left to Maven so settings.xml applies.
         boolean useLocalMaven = Utils.useLocalMaven(projectPath);
-        List<String> repositoryUrls = PomPropertyResolver.forProject(projectPath).getRepositoryUrls().stream()
+        List<String> repositoryUrls = PomPropertyResolver.loadFromProjectPom(projectPath).getRepositoryUrls().stream()
                 .filter(url -> !useLocalMaven || MavenRepositoryFetcher.isFileRepository(url))
                 .collect(Collectors.toList());
-        String mavenProjectPath = useLocalMaven ? projectPath : null;
 
         for (DependencyDetails dependency : dependencies) {
             try {
                 LOGGER.log(Level.INFO, "Processing dependency: " + dependency.getGroupId() + HYPHEN
                         + dependency.getArtifact() + HYPHEN + dependency.getVersion());
                 fetchDependencyRecursively(dependency, downloadDirectory, visitedDependencies, resolvedDependencies,
-                        isVersionedDeploymentEnabled, userHome, repositoryUrls, mavenProjectPath);
+                        isVersionedDeploymentEnabled, userHome, repositoryUrls, projectPath);
             } catch (NoDescriptorException e) {
                 String failedDependency =
                         dependency.getGroupId() + HYPHEN + dependency.getArtifact() + HYPHEN + dependency.getVersion();
@@ -292,7 +290,7 @@ public class IntegrationProjectDownloadManager {
      * @param isVersionedDeploymentEnabled indicates if versioned deployment is enabled in the parent project
      * @param userHome             the user home directory containing the local Maven repository
      * @param repositoryUrls       the remote repositories to try when the dependency is not in the local repository
-     * @param mavenProjectPath     the project to resolve with local Maven as a last resort, or {@code null}
+     * @param mavenProjectPath     the project to resolve with Maven as a last resort
      * @throws Exception if fetching or parsing fails
      */
     static void fetchDependencyRecursively(DependencyDetails dependency, File downloadDirectory,
@@ -345,6 +343,21 @@ public class IntegrationProjectDownloadManager {
     }
 
     /**
+     * Returns whether the dependency is in the project's Downloaded directory, as {@code .car} or {@code .zip}.
+     */
+    public static boolean isDownloaded(String projectPath, DependencyDetails dependency) {
+
+        String projectId = new File(projectPath).getName() + UNDERSCORE + Utils.getHash(projectPath);
+        File downloadDirectory = Path.of(System.getProperty(Constant.USER_HOME)).resolve(Constant.WSO2_MI)
+                .resolve(Constant.INTEGRATION_PROJECT_DEPENDENCIES)
+                .resolve(projectId)
+                .resolve(Constant.DOWNLOADED).toFile();
+        String carBaseName = dependency.getGroupId() + HYPHEN + dependency.getArtifact() + HYPHEN
+                + dependency.getVersion();
+        return findInDownloadDirectory(carBaseName, downloadDirectory) != null;
+    }
+
+    /**
      * Looks for an existing file for the given dependency base name in the Downloaded directory.
      * Checks for both the pre-extraction ({@code .car}) and post-extraction ({@code .zip}) variants.
      *
@@ -370,14 +383,15 @@ public class IntegrationProjectDownloadManager {
      * <p>
      * If the dependency file already exists in the download directory, it is returned.
      * Otherwise, attempts to copy it from the local repository. If not found locally,
-     * the repositories declared in the project POM are tried in order, then local Maven if enabled.
+     * the repositories declared in the project POM are tried in order, then Maven (local Maven if enabled,
+     * otherwise the project's Maven wrapper).
      * </p>
      *
      * @param dependency        the dependency details to fetch
      * @param downloadDirectory the directory to store or locate the downloaded .car file
      * @param userHome          the user home directory containing the local Maven repository
      * @param repositoryUrls    the remote repositories to try when the dependency is not in the local repository
-     * @param mavenProjectPath  the project to resolve with local Maven as a last resort, or {@code null}
+     * @param mavenProjectPath  the project to resolve with Maven as a last resort
      * @return the File object representing the dependency .car file
      */
     private static File fetchDependencyFile(DependencyDetails dependency, File downloadDirectory, Path userHome,
@@ -405,7 +419,7 @@ public class IntegrationProjectDownloadManager {
                 }
             } else if (!MavenRepositoryFetcher.fetch(repositoryUrls, dependency.getGroupId(),
                     dependency.getArtifact(), dependency.getVersion(), dependency.getType(), dependencyFile)
-                    && (mavenProjectPath == null || !fetchWithLocalMaven(dependency, dependencyFile, mavenProjectPath))) {
+                    && !fetchWithMaven(dependency, dependencyFile, mavenProjectPath)) {
                 LOGGER.log(Level.INFO, "Dependency not found in the local repository or the project repositories: "
                         + dependencyFile.getName());
             }
@@ -414,14 +428,14 @@ public class IntegrationProjectDownloadManager {
     }
 
     /**
-     * Resolves the dependency with local Maven and moves it to {@code dependencyFile}.
+     * Resolves the dependency with Maven and moves it to {@code dependencyFile}.
      */
-    private static boolean fetchWithLocalMaven(DependencyDetails dependency, File dependencyFile, String projectPath) {
+    private static boolean fetchWithMaven(DependencyDetails dependency, File dependencyFile, String projectPath) {
 
         Path tempDirectory = null;
         try {
             tempDirectory = Files.createTempDirectory("mi-dependency-");
-            if (!Utils.downloadWithLocalMaven(dependency.getGroupId(), dependency.getArtifact(),
+            if (!Utils.downloadWithMaven(dependency.getGroupId(), dependency.getArtifact(),
                     dependency.getVersion(), dependency.getType(), tempDirectory.toFile(), projectPath)) {
                 return false;
             }
@@ -434,7 +448,7 @@ public class IntegrationProjectDownloadManager {
             Files.move(copied, dependencyFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
             return true;
         } catch (IOException e) {
-            LOGGER.log(Level.WARNING, "Error fetching " + dependencyFile.getName() + " with local Maven: "
+            LOGGER.log(Level.WARNING, "Error fetching " + dependencyFile.getName() + " with Maven: "
                     + e.getMessage());
             return false;
         } finally {

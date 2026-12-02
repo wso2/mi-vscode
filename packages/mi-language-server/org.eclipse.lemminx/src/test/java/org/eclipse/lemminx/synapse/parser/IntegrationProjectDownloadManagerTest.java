@@ -40,6 +40,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mockStatic;
 
 /**
@@ -775,6 +777,35 @@ public class IntegrationProjectDownloadManagerTest {
                 projectRoot.toString(), List.of(dep), false, tempHome);
 
         assertEquals(1, result.getFailedDependencies().size());
+    }
+
+    /**
+     * A dependency missing from the local and POM repositories is resolved with Maven.
+     */
+    @Test
+    public void testDependencyMissingFromRepositories_fetchedWithMaven() throws IOException {
+
+        Path remoteRepo = Files.createDirectories(tempHome.resolve("remote-repo"));
+        writeProjectPomWithRepository(remoteRepo.toUri().toString());
+        DependencyDetails dep = makeDep("com.example", "hello-lib", "1.0.0", "car");
+
+        try (MockedStatic<Utils> utilsMock = mockStatic(Utils.class, CALLS_REAL_METHODS)) {
+            utilsMock.when(() -> Utils.downloadWithMaven(any(), any(), any(), any(), any(), any()))
+                    .thenAnswer(invocation -> {
+                        File targetDirectory = invocation.getArgument(4);
+                        createZipWithDescriptor(targetDirectory.toPath(), "hello-lib-1.0.0.car", false, List.of());
+                        return true;
+                    });
+
+            IntegrationProjectDependencyDownloadResult result = IntegrationProjectDownloadManager.downloadDependencies(
+                    projectRoot.toString(), List.of(dep), false, tempHome);
+
+            assertTrue(result.getFailedDependencies().isEmpty(), "Failed: " + result.getFailedDependencies());
+            assertTrue(resolveProjectBaseDir().resolve(Constant.DOWNLOADED).resolve(carFileName(dep)).toFile()
+                    .isFile());
+            utilsMock.verify(() -> Utils.downloadWithMaven(eq("com.example"), eq("hello-lib"), eq("1.0.0"),
+                    eq("car"), any(), eq(projectRoot.toString())));
+        }
     }
 
     private Path plantInRepository(Path repository, DependencyDetails dep, String fileName,

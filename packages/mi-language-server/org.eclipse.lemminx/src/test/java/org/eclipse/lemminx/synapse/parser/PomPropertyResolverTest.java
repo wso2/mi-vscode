@@ -184,7 +184,7 @@ public class PomPropertyResolverTest {
                         + "<url>file://${user.home}/mi-repro/remote-repo</url></repository></repositories>"
                         + "<dependencies>"));
 
-        List<String> urls = PomPropertyResolver.forProject(world.toString()).getRepositoryUrls();
+        List<String> urls = PomPropertyResolver.loadFromProjectPom(world.toString()).getRepositoryUrls();
 
         assertEquals(List.of("file://" + System.getProperty("user.home") + "/mi-repro/remote-repo",
                 "https://repo.example.com/maven"), urls);
@@ -202,5 +202,74 @@ public class PomPropertyResolverTest {
         PomPropertyResolver.resolveDependencies(world.toString(), List.of(dep));
 
         assertEquals("${lib.version}", dep.getVersion());
+    }
+
+    @Test
+    public void testLocalParentWithDifferentVersionIsIgnored() throws IOException {
+
+        Path world = createConsolidatedProject();
+        Files.writeString(world.resolve("pom.xml"), modulePom("hello-world", "")
+                .replace("<version>1.0.0</version>", "<version>2.0.0</version>"));
+        DependencyDetails dep = dependency("com.example", "hello-lib", "${lib.version}");
+
+        PomPropertyResolver.resolveDependencies(world.toString(), List.of(dep));
+
+        assertEquals("${lib.version}", dep.getVersion());
+    }
+
+    @Test
+    public void testLocalParentWithDifferentGroupIdIsIgnored() throws IOException {
+
+        Path world = createConsolidatedProject();
+        Files.writeString(world.resolve("pom.xml"), modulePom("hello-world", "")
+                .replace("<groupId>com.example</groupId>", "<groupId>org.other</groupId>"));
+        DependencyDetails dep = dependency("com.example", "hello-lib", "${lib.version}");
+
+        PomPropertyResolver.resolveDependencies(world.toString(), List.of(dep));
+
+        assertEquals("${lib.version}", dep.getVersion());
+    }
+
+    @Test
+    public void testChildRepositoryReplacesParentRepositoryWithSameId() throws IOException {
+
+        Path world = createConsolidatedProject();
+        Files.writeString(root.resolve("pom.xml"), ROOT_POM.replace("<modules>",
+                "<repositories><repository><id>shared</id><url>https://parent.example.com/maven</url></repository>"
+                        + "<repository><id>root-only</id><url>https://root.example.com/maven</url></repository>"
+                        + "</repositories><modules>"));
+        Files.writeString(world.resolve("pom.xml"), modulePom("hello-world", "").replace("<dependencies>",
+                "<repositories><repository><id>shared</id><url>https://child.example.com/maven</url>"
+                        + "</repository></repositories><dependencies>"));
+
+        List<String> urls = PomPropertyResolver.loadFromProjectPom(world.toString()).getRepositoryUrls();
+
+        assertEquals(List.of("https://child.example.com/maven", "https://root.example.com/maven"), urls);
+    }
+
+    @Test
+    public void testVersionPropertyTakesPrecedenceOverVersionAlias() throws IOException {
+
+        Path world = createConsolidatedProject();
+        Files.writeString(world.resolve("pom.xml"), modulePom("hello-world", "").replace("<dependencies>",
+                "<properties><version>9.9.9</version></properties><dependencies>"));
+        DependencyDetails custom = dependency("com.example", "hello-lib", "${version}");
+        DependencyDetails project = dependency("com.example", "hello-lib", "${project.version}");
+
+        PomPropertyResolver.resolveDependencies(world.toString(), List.of(custom, project));
+
+        assertEquals("9.9.9", custom.getVersion());
+        assertEquals("1.0.0", project.getVersion());
+    }
+
+    @Test
+    public void testVersionAliasResolvesToProjectVersion() throws IOException {
+
+        Path world = createConsolidatedProject();
+        DependencyDetails dep = dependency("com.example", "hello-lib", "${version}");
+
+        PomPropertyResolver.resolveDependencies(world.toString(), List.of(dep));
+
+        assertEquals("1.0.0", dep.getVersion());
     }
 }

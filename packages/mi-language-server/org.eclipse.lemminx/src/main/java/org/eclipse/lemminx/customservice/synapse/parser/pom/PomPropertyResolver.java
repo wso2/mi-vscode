@@ -30,6 +30,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -59,41 +60,48 @@ public class PomPropertyResolver {
     private static final String REPOSITORIES = "repositories";
     private static final String REPOSITORY = "repository";
     private static final String URL = "url";
+    private static final String ID = "id";
     private static final String ENV_PREFIX = "env.";
+    private static final String PROJECT_VERSION = "project.version";
+    private static final String VERSION_ALIAS = "version";
 
     private final Map<String, String> properties;
-    private final List<String> rawRepositoryUrls;
+    private final List<Repository> repositories;
 
-    private PomPropertyResolver(Map<String, String> properties, List<String> rawRepositoryUrls) {
+    private PomPropertyResolver(Map<String, String> properties, List<Repository> repositories) {
 
         this.properties = properties;
-        this.rawRepositoryUrls = rawRepositoryUrls;
+        this.repositories = repositories;
     }
 
     /**
-     * Creates a resolver for the POM located in the given project directory.
+     * Creates a resolver from the project's pom.xml, its local parent POMs and {@code .mvn/maven.config}.
      *
      * @param projectPath the project directory containing the pom.xml
      * @return the resolver; never {@code null}
      */
-    public static PomPropertyResolver forProject(String projectPath) {
+    public static PomPropertyResolver loadFromProjectPom(String projectPath) {
 
         // System properties and ${env.X} have the lowest precedence.
         Map<String, String> properties = new HashMap<>();
         System.getProperties().forEach((key, value) -> properties.put(String.valueOf(key), String.valueOf(value)));
         System.getenv().forEach((key, value) -> properties.put(ENV_PREFIX + key, value));
-        List<String> repositoryUrls = new ArrayList<>();
+        List<Repository> repositories = new ArrayList<>();
         File pomFile = new File(projectPath, Constants.POM_FILE);
         if (pomFile.isFile()) {
             try {
-                collectProperties(pomFile, properties, repositoryUrls, new HashSet<>(), 0);
+                collectProperties(pomFile, properties, repositories, new HashSet<>(), 0);
             } catch (Exception e) {
                 LOGGER.log(Level.WARNING, "Error collecting properties from POM " + pomFile + ": " + e.getMessage());
+            }
+            // Deprecated ${version} alias; a <version> property declared in a POM takes precedence.
+            if (properties.containsKey(PROJECT_VERSION)) {
+                properties.putIfAbsent(VERSION_ALIAS, properties.get(PROJECT_VERSION));
             }
             // -D properties in .mvn/maven.config have the highest precedence.
             properties.putAll(readMavenConfigProperties(pomFile.getParentFile()));
         }
-        return new PomPropertyResolver(properties, repositoryUrls);
+        return new PomPropertyResolver(properties, repositories);
     }
 
     /**
@@ -104,7 +112,8 @@ public class PomPropertyResolver {
     public List<String> getRepositoryUrls() {
 
         Set<String> urls = new LinkedHashSet<>();
-        for (String rawUrl : rawRepositoryUrls) {
+        for (Repository repository : repositories) {
+            String rawUrl = repository.url;
             String url = resolve(rawUrl);
             if (StringUtils.isNotBlank(url) && !hasPlaceholder(url)) {
                 urls.add(url.trim());
@@ -113,6 +122,22 @@ public class PomPropertyResolver {
             }
         }
         return new ArrayList<>(urls);
+    }
+
+    /**
+     * Returns the resolved {@code <repositories>} of the POM and its parents, as id to URL, in the same order as
+     * {@link #getRepositoryUrls()}. Repositories without an id or with an unresolved URL are skipped.
+     */
+    public Map<String, String> getRepositoriesById() {
+
+        Map<String, String> result = new LinkedHashMap<>();
+        for (Repository repository : repositories) {
+            String url = resolve(repository.url);
+            if (repository.id != null && StringUtils.isNotBlank(url) && !hasPlaceholder(url)) {
+                result.putIfAbsent(repository.id, url.trim());
+            }
+        }
+        return result;
     }
 
     /**
@@ -133,7 +158,7 @@ public class PomPropertyResolver {
                 continue;
             }
             if (resolver == null) {
-                resolver = forProject(projectPath);
+                resolver = loadFromProjectPom(projectPath);
             }
             dependency.setGroupId(resolver.resolve(dependency.getGroupId()));
             dependency.setArtifact(resolver.resolve(dependency.getArtifact()));
@@ -159,7 +184,7 @@ public class PomPropertyResolver {
                 String version = dependency.getVersion();
                 if (hasPlaceholder(version)) {
                     if (resolver == null) {
-                        resolver = forProject(projectPath);
+                        resolver = loadFromProjectPom(projectPath);
                     }
                     version = resolver.resolve(version);
                 }
@@ -210,7 +235,7 @@ public class PomPropertyResolver {
     /**
      * Collects properties and repositories from the POM and its parents; child values override parent ones.
      */
-    private static void collectProperties(File pomFile, Map<String, String> properties, List<String> repositoryUrls,
+    private static void collectProperties(File pomFile, Map<String, String> properties, List<Repository> repositories,
                                           Set<String> visited, int depth) throws Exception {
 
         String canonicalPath = pomFile.getCanonicalPath();
@@ -227,14 +252,22 @@ public class PomPropertyResolver {
             parentGroupId = getChildText(parent, Constants.GROUP_ID);
             parentArtifactId = getChildText(parent, Constants.ARTIFACT_ID);
             parentVersion = getChildText(parent, Constants.VERSION);
-            File parentPom = getLocalParentPom(pomFile, parent, parentArtifactId);
+            File parentPom = getLocalParentPom(pomFile, parent, parentGroupId, parentArtifactId, parentVersion);
             if (parentPom != null) {
-                collectProperties(parentPom, properties, repositoryUrls, visited, depth + 1);
+                collectProperties(parentPom, properties, repositories, visited, depth + 1);
             }
         }
 
-        // This POM's repositories go before its parents'.
-        repositoryUrls.addAll(0, getRepositoryUrls(project));
+        // This POM's repositories go before its parents' and replace parent repositories with the same id.
+        List<Repository> ownRepositories = getRepositories(project);
+        Set<String> ownIds = new HashSet<>();
+        ownRepositories.forEach(repository -> {
+            if (repository.id != null) {
+                ownIds.add(repository.id);
+            }
+        });
+        repositories.removeIf(repository -> repository.id != null && ownIds.contains(repository.id));
+        repositories.addAll(0, ownRepositories);
 
         Element propertiesElement = getChild(project, Constants.PROPERTIES);
         if (propertiesElement != null) {
@@ -252,9 +285,8 @@ public class PomPropertyResolver {
         String version = StringUtils.defaultIfBlank(getChildText(project, Constants.VERSION), parentVersion);
         putIfNotBlank(properties, "project.groupId", groupId);
         putIfNotBlank(properties, "project.artifactId", artifactId);
-        putIfNotBlank(properties, "project.version", version);
+        putIfNotBlank(properties, PROJECT_VERSION, version);
         putIfNotBlank(properties, "pom.version", version);
-        putIfNotBlank(properties, "version", version);
         putIfNotBlank(properties, "project.parent.groupId", parentGroupId);
         putIfNotBlank(properties, "project.parent.artifactId", parentArtifactId);
         putIfNotBlank(properties, "project.parent.version", parentVersion);
@@ -262,12 +294,12 @@ public class PomPropertyResolver {
         putIfNotBlank(properties, "basedir", pomFile.getParentFile().getAbsolutePath());
     }
 
-    private static List<String> getRepositoryUrls(Element project) {
+    private static List<Repository> getRepositories(Element project) {
 
-        List<String> urls = new ArrayList<>();
+        List<Repository> result = new ArrayList<>();
         Element repositories = getChild(project, REPOSITORIES);
         if (repositories == null) {
-            return urls;
+            return result;
         }
         NodeList children = repositories.getChildNodes();
         for (int i = 0; i < children.getLength(); i++) {
@@ -275,17 +307,18 @@ public class PomPropertyResolver {
             if (child.getNodeType() == Node.ELEMENT_NODE && REPOSITORY.equals(getName(child))) {
                 String url = getChildText((Element) child, URL);
                 if (StringUtils.isNotBlank(url)) {
-                    urls.add(url);
+                    result.add(new Repository(StringUtils.trimToNull(getChildText((Element) child, ID)), url));
                 }
             }
         }
-        return urls;
+        return result;
     }
 
     /**
-     * Finds the parent POM via {@code relativePath}, if its artifactId matches.
+     * Finds the parent POM via {@code relativePath}, if its groupId, artifactId and version match.
      */
-    private static File getLocalParentPom(File pomFile, Element parent, String parentArtifactId) {
+    private static File getLocalParentPom(File pomFile, Element parent, String parentGroupId,
+                                          String parentArtifactId, String parentVersion) {
 
         Element relativePathElement = getChild(parent, RELATIVE_PATH);
         String relativePath;
@@ -306,10 +339,17 @@ public class PomPropertyResolver {
             return null;
         }
         try {
-            String candidateArtifactId = getChildText(parse(candidate).getDocumentElement(), Constants.ARTIFACT_ID);
-            if (parentArtifactId != null && !parentArtifactId.equals(candidateArtifactId)) {
-                LOGGER.log(Level.FINE, "POM at " + candidate + " does not match the declared parent " +
-                        parentArtifactId);
+            Element candidateProject = parse(candidate).getDocumentElement();
+            Element candidateParent = getChild(candidateProject, PARENT);
+            String candidateGroupId = StringUtils.defaultIfBlank(getChildText(candidateProject, Constants.GROUP_ID),
+                    getChildText(candidateParent, Constants.GROUP_ID));
+            String candidateArtifactId = getChildText(candidateProject, Constants.ARTIFACT_ID);
+            String candidateVersion = StringUtils.defaultIfBlank(getChildText(candidateProject, Constants.VERSION),
+                    getChildText(candidateParent, Constants.VERSION));
+            if (!matches(parentGroupId, candidateGroupId) || !matches(parentArtifactId, candidateArtifactId)
+                    || !matches(parentVersion, candidateVersion)) {
+                LOGGER.log(Level.FINE, "POM at " + candidate + " does not match the declared parent "
+                        + parentGroupId + ":" + parentArtifactId + ":" + parentVersion);
                 return null;
             }
         } catch (Exception e) {
@@ -317,6 +357,19 @@ public class PomPropertyResolver {
             return null;
         }
         return candidate;
+    }
+
+    /**
+     * Compares a declared parent coordinate with the candidate's. Values with property references
+     * (e.g. {@code ${project.version}}) cannot be compared here and are accepted.
+     */
+    private static boolean matches(String declared, String candidate) {
+
+        if (StringUtils.isBlank(declared) || StringUtils.isBlank(candidate)
+                || hasPlaceholder(declared) || hasPlaceholder(candidate)) {
+            return true;
+        }
+        return declared.equals(candidate);
     }
 
     /**
@@ -398,6 +451,18 @@ public class PomPropertyResolver {
 
         if (StringUtils.isNotBlank(value)) {
             properties.put(key, value);
+        }
+    }
+
+    private static final class Repository {
+
+        private final String id;
+        private final String url;
+
+        private Repository(String id, String url) {
+
+            this.id = id;
+            this.url = url;
         }
     }
 }

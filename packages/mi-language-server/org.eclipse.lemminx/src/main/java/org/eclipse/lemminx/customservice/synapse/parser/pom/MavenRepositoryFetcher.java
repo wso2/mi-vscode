@@ -105,7 +105,7 @@ public class MavenRepositoryFetcher {
         }
         if (version.endsWith(SNAPSHOT_SUFFIX)) {
             // Deployed snapshots are timestamped, e.g. artifact-1.0.0-20260101.101010-1.car
-            String snapshotVersion = readSnapshotVersion(repositoryUrl, versionDir + MAVEN_METADATA, type);
+            String snapshotVersion = readSnapshotVersion(repositoryUrl, versionDir + MAVEN_METADATA, version, type);
             if (snapshotVersion != null) {
                 return copyArtifact(repositoryUrl, versionDir + artifactId + "-" + snapshotVersion + "." + type,
                         targetFile);
@@ -135,7 +135,8 @@ public class MavenRepositoryFetcher {
     /**
      * Reads the timestamped snapshot version from {@code maven-metadata.xml}.
      */
-    private static String readSnapshotVersion(String repositoryUrl, String metadataPath, String type) {
+    private static String readSnapshotVersion(String repositoryUrl, String metadataPath, String version,
+                                              String type) {
 
         try (InputStream inputStream = open(repositoryUrl, metadataPath)) {
             if (inputStream == null) {
@@ -147,9 +148,23 @@ public class MavenRepositoryFetcher {
             NodeList snapshotVersions = document.getElementsByTagName("snapshotVersion");
             for (int i = 0; i < snapshotVersions.getLength(); i++) {
                 Element snapshotVersion = (Element) snapshotVersions.item(i);
+                String classifier = getText(snapshotVersion, "classifier");
                 if (type.equals(getText(snapshotVersion, "extension"))
-                        && getText(snapshotVersion, "classifier") == null) {
+                        && (classifier == null || classifier.isEmpty())) {
                     return getText(snapshotVersion, "value");
+                }
+            }
+            if (snapshotVersions.getLength() == 0) {
+                // Older metadata only has <snapshot><timestamp> and <buildNumber>.
+                NodeList snapshots = document.getElementsByTagName("snapshot");
+                if (snapshots.getLength() > 0) {
+                    Element snapshot = (Element) snapshots.item(0);
+                    String timestamp = getText(snapshot, "timestamp");
+                    String buildNumber = getText(snapshot, "buildNumber");
+                    if (timestamp != null && !timestamp.isEmpty() && buildNumber != null && !buildNumber.isEmpty()) {
+                        return version.substring(0, version.length() - SNAPSHOT_SUFFIX.length()) + "-" + timestamp
+                                + "-" + buildNumber;
+                    }
                 }
             }
         } catch (Exception e) {
