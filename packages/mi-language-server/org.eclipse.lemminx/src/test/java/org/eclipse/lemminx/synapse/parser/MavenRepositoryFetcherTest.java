@@ -14,6 +14,7 @@
 package org.eclipse.lemminx.synapse.parser;
 
 import com.sun.net.httpserver.HttpServer;
+import org.eclipse.lemminx.customservice.synapse.parser.pom.MavenRepository;
 import org.eclipse.lemminx.customservice.synapse.parser.pom.MavenRepositoryFetcher;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -79,7 +80,7 @@ public class MavenRepositoryFetcherTest {
         assumeTrue(host != null, "No non-loopback IPv4 address available");
         Path target = tempDir.resolve("lib-1.0.0.car");
 
-        boolean fetched = MavenRepositoryFetcher.fetch(List.of(repositoryUrl(host)), "com.example", "lib", "1.0.0",
+        boolean fetched = MavenRepositoryFetcher.fetch(List.of(repository(repositoryUrl(host))), "com.example", "lib", "1.0.0",
                 "car", target.toFile());
 
         assertFalse(fetched);
@@ -92,7 +93,7 @@ public class MavenRepositoryFetcherTest {
 
         Path target = tempDir.resolve("lib-1.0.0.car");
 
-        boolean fetched = MavenRepositoryFetcher.fetch(List.of(repositoryUrl("localhost")), "com.example", "lib",
+        boolean fetched = MavenRepositoryFetcher.fetch(List.of(repository(repositoryUrl("localhost"))), "com.example", "lib",
                 "1.0.0", "car", target.toFile());
 
         assertTrue(fetched);
@@ -110,7 +111,7 @@ public class MavenRepositoryFetcherTest {
         Files.writeString(versionDir.resolve("lib-1.0.0-20260101.101010-3.car"), "car");
         Path target = tempDir.resolve("lib-1.0.0-SNAPSHOT.car");
 
-        boolean fetched = MavenRepositoryFetcher.fetch(List.of(tempDir.resolve("repo").toUri().toString()),
+        boolean fetched = MavenRepositoryFetcher.fetch(List.of(repository(tempDir.resolve("repo").toUri().toString())),
                 "com.example", "lib", "1.0.0-SNAPSHOT", "car", target.toFile());
 
         assertTrue(fetched);
@@ -128,11 +129,47 @@ public class MavenRepositoryFetcherTest {
         Files.writeString(versionDir.resolve("lib-1.0.0-20260101.101010-4.car"), "car");
         Path target = tempDir.resolve("lib-1.0.0-SNAPSHOT.car");
 
-        boolean fetched = MavenRepositoryFetcher.fetch(List.of(tempDir.resolve("repo").toUri().toString()),
+        boolean fetched = MavenRepositoryFetcher.fetch(List.of(repository(tempDir.resolve("repo").toUri().toString())),
                 "com.example", "lib", "1.0.0-SNAPSHOT", "car", target.toFile());
 
         assertTrue(fetched);
         assertTrue(Files.isRegularFile(target));
+    }
+
+    @Test
+    void releaseIsNotFetchedFromSnapshotOnlyRepository(@TempDir Path tempDir) throws IOException {
+
+        MavenRepository snapshots = fileRepository(tempDir, "snapshots", "1.0.0", "from-snapshots", false, true);
+        MavenRepository releases = fileRepository(tempDir, "releases", "1.0.0", "from-releases", true, false);
+        Path target = tempDir.resolve("lib-1.0.0.car");
+
+        assertTrue(MavenRepositoryFetcher.fetch(List.of(snapshots, releases), "com.example", "lib", "1.0.0", "car",
+                target.toFile()));
+        assertEquals("from-releases", Files.readString(target));
+    }
+
+    @Test
+    void snapshotIsNotFetchedFromReleaseOnlyRepository(@TempDir Path tempDir) throws IOException {
+
+        MavenRepository releases = fileRepository(tempDir, "releases", "1.0.0-SNAPSHOT", "from-releases", true,
+                false);
+        Path target = tempDir.resolve("lib-1.0.0-SNAPSHOT.car");
+
+        assertFalse(MavenRepositoryFetcher.fetch(List.of(releases), "com.example", "lib", "1.0.0-SNAPSHOT", "car",
+                target.toFile()));
+    }
+
+    private static MavenRepository fileRepository(Path tempDir, String name, String version, String content,
+                                                  boolean releases, boolean snapshots) throws IOException {
+
+        Path versionDir = Files.createDirectories(tempDir.resolve(name).resolve("com/example/lib").resolve(version));
+        Files.writeString(versionDir.resolve("lib-" + version + ".car"), content);
+        return new MavenRepository(name, tempDir.resolve(name).toUri().toString(), releases, snapshots);
+    }
+
+    private static MavenRepository repository(String url) {
+
+        return new MavenRepository("test", url, true, true);
     }
 
     private String repositoryUrl(String host) {

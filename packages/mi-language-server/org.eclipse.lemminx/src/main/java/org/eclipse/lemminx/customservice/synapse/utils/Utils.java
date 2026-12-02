@@ -39,6 +39,7 @@ import org.eclipse.lemminx.customservice.synapse.connectors.entity.ConnectorActi
 import org.eclipse.lemminx.customservice.synapse.directoryTree.legacyBuilder.utils.ProjectType;
 import org.eclipse.lemminx.customservice.synapse.parser.OverviewPageDetailsResponse;
 import org.eclipse.lemminx.customservice.synapse.parser.pom.PomParser;
+import org.eclipse.lemminx.customservice.synapse.parser.pom.MavenRepository;
 import org.eclipse.lemminx.customservice.synapse.parser.pom.PomPropertyResolver;
 import org.eclipse.lemminx.customservice.synapse.resourceFinder.pojo.Resource;
 import org.eclipse.lemminx.customservice.synapse.resourceFinder.pojo.ResourceResponse;
@@ -1603,7 +1604,7 @@ public class Utils {
             tempDirectory = Files.createTempDirectory("mi-maven-fetch-");
             File pomFile = tempDirectory.resolve(Constant.POM).toFile();
             Files.writeString(pomFile.toPath(), createRepositoriesPom(
-                    PomPropertyResolver.loadFromProjectPom(projectPath).getRepositoriesById()), StandardCharsets.UTF_8);
+                    PomPropertyResolver.loadFromProjectPom(projectPath).getRepositories()), StandardCharsets.UTF_8);
 
             InvocationRequest request = new DefaultInvocationRequest();
             request.setBatchMode(true);
@@ -1658,7 +1659,7 @@ public class Utils {
         return value != null && value.contains("${");
     }
 
-    private static String createRepositoriesPom(Map<String, String> repositories) {
+    private static String createRepositoriesPom(List<MavenRepository> repositories) {
 
         StringBuilder pom = new StringBuilder()
                 .append("<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n")
@@ -1668,10 +1669,16 @@ public class Utils {
                 .append("  <version>1.0.0</version>\n")
                 .append("  <packaging>pom</packaging>\n")
                 .append("  <repositories>\n");
-        for (Map.Entry<String, String> repository : repositories.entrySet()) {
-            pom.append("    <repository><id>").append(StringEscapeUtils.escapeXml10(repository.getKey()))
-                    .append("</id><url>").append(StringEscapeUtils.escapeXml10(repository.getValue()))
-                    .append("</url></repository>\n");
+        for (MavenRepository repository : repositories) {
+            // Maven requires an id, and uses it to find credentials in settings.xml.
+            if (repository.getId() == null) {
+                continue;
+            }
+            pom.append("    <repository><id>").append(StringEscapeUtils.escapeXml10(repository.getId()))
+                    .append("</id><url>").append(StringEscapeUtils.escapeXml10(repository.getUrl()))
+                    .append("</url><releases><enabled>").append(repository.isReleasesEnabled())
+                    .append("</enabled></releases><snapshots><enabled>").append(repository.isSnapshotsEnabled())
+                    .append("</enabled></snapshots></repository>\n");
         }
         return pom.append("  </repositories>\n</project>\n").toString();
     }

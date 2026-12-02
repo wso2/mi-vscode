@@ -15,6 +15,7 @@
 package org.eclipse.lemminx.customservice.synapse.parser;
 
 import org.apache.commons.lang3.StringUtils;
+import org.eclipse.lemminx.customservice.synapse.parser.pom.MavenRepository;
 import org.eclipse.lemminx.customservice.synapse.parser.pom.MavenRepositoryFetcher;
 import org.eclipse.lemminx.customservice.synapse.parser.pom.PomPropertyResolver;
 import org.eclipse.lemminx.customservice.synapse.utils.Constant;
@@ -160,8 +161,9 @@ public class IntegrationProjectDownloadManager {
         Set<String> resolvedDependencies = new HashSet<>();
         // With local Maven, http(s) repositories are left to Maven so settings.xml applies.
         boolean useLocalMaven = Utils.useLocalMaven(projectPath);
-        List<String> repositoryUrls = PomPropertyResolver.loadFromProjectPom(projectPath).getRepositoryUrls().stream()
-                .filter(url -> !useLocalMaven || MavenRepositoryFetcher.isFileRepository(url))
+        List<MavenRepository> repositories = PomPropertyResolver.loadFromProjectPom(projectPath).getRepositories()
+                .stream()
+                .filter(repository -> !useLocalMaven || MavenRepositoryFetcher.isFileRepository(repository.getUrl()))
                 .collect(Collectors.toList());
 
         for (DependencyDetails dependency : dependencies) {
@@ -169,7 +171,7 @@ public class IntegrationProjectDownloadManager {
                 LOGGER.log(Level.INFO, "Processing dependency: " + dependency.getGroupId() + HYPHEN
                         + dependency.getArtifact() + HYPHEN + dependency.getVersion());
                 fetchDependencyRecursively(dependency, downloadDirectory, visitedDependencies, resolvedDependencies,
-                        isVersionedDeploymentEnabled, userHome, repositoryUrls, projectPath);
+                        isVersionedDeploymentEnabled, userHome, repositories, projectPath);
             } catch (NoDescriptorException e) {
                 String failedDependency =
                         dependency.getGroupId() + HYPHEN + dependency.getArtifact() + HYPHEN + dependency.getVersion();
@@ -289,14 +291,14 @@ public class IntegrationProjectDownloadManager {
      * @param resolvedDependencies a set of dependency keys successfully fetched and parsed, used to determine which cached files to keep
      * @param isVersionedDeploymentEnabled indicates if versioned deployment is enabled in the parent project
      * @param userHome             the user home directory containing the local Maven repository
-     * @param repositoryUrls       the remote repositories to try when the dependency is not in the local repository
+     * @param repositories         the remote repositories to try when the dependency is not in the local repository
      * @param mavenProjectPath     the project to resolve with Maven as a last resort
      * @throws Exception if fetching or parsing fails
      */
     static void fetchDependencyRecursively(DependencyDetails dependency, File downloadDirectory,
                                            Set<String> visitedDependencies, Set<String> resolvedDependencies,
                                            boolean isVersionedDeploymentEnabled, Path userHome,
-                                           List<String> repositoryUrls, String mavenProjectPath)
+                                           List<MavenRepository> repositories, String mavenProjectPath)
             throws Exception {
 
         // Colon separator avoids key collisions as colons are invalid in Maven coordinates.
@@ -317,7 +319,7 @@ public class IntegrationProjectDownloadManager {
             LOGGER.log(Level.INFO, "Dependency already in Downloaded directory: " + existingFile.getName());
             carFile = existingFile;
         } else {
-            carFile = fetchDependencyFile(dependency, downloadDirectory, userHome, repositoryUrls, mavenProjectPath);
+            carFile = fetchDependencyFile(dependency, downloadDirectory, userHome, repositories, mavenProjectPath);
             if (!carFile.exists()) {
                 throw new Exception("Failed to fetch .car file for dependency: " + dependencyKey);
             }
@@ -337,7 +339,7 @@ public class IntegrationProjectDownloadManager {
         // Recursively fetch transitive dependencies
         for (DependencyDetails transitiveDependency : transitiveDependencies) {
             fetchDependencyRecursively(transitiveDependency, downloadDirectory,
-                    visitedDependencies, resolvedDependencies, isVersionedDeploymentEnabled, userHome, repositoryUrls,
+                    visitedDependencies, resolvedDependencies, isVersionedDeploymentEnabled, userHome, repositories,
                     mavenProjectPath);
         }
     }
@@ -390,12 +392,12 @@ public class IntegrationProjectDownloadManager {
      * @param dependency        the dependency details to fetch
      * @param downloadDirectory the directory to store or locate the downloaded .car file
      * @param userHome          the user home directory containing the local Maven repository
-     * @param repositoryUrls    the remote repositories to try when the dependency is not in the local repository
+     * @param repositories      the remote repositories to try when the dependency is not in the local repository
      * @param mavenProjectPath  the project to resolve with Maven as a last resort
      * @return the File object representing the dependency .car file
      */
     private static File fetchDependencyFile(DependencyDetails dependency, File downloadDirectory, Path userHome,
-                                            List<String> repositoryUrls, String mavenProjectPath) {
+                                            List<MavenRepository> repositories, String mavenProjectPath) {
 
         File dependencyFile = new File(downloadDirectory,
                 dependency.getGroupId() + HYPHEN + dependency.getArtifact() + HYPHEN + dependency.getVersion() + DOT +
@@ -417,7 +419,7 @@ public class IntegrationProjectDownloadManager {
                     LOGGER.log(Level.WARNING,
                             "Error occurred while downloading dependency " + failedDependency + ": " + e.getMessage());
                 }
-            } else if (!MavenRepositoryFetcher.fetch(repositoryUrls, dependency.getGroupId(),
+            } else if (!MavenRepositoryFetcher.fetch(repositories, dependency.getGroupId(),
                     dependency.getArtifact(), dependency.getVersion(), dependency.getType(), dependencyFile)
                     && !fetchWithMaven(dependency, dependencyFile, mavenProjectPath)) {
                 LOGGER.log(Level.INFO, "Dependency not found in the local repository or the project repositories: "

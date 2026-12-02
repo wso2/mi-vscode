@@ -28,8 +28,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -64,9 +66,10 @@ public class MavenRepositoryFetcher {
     }
 
     /**
-     * Copies the artifact from the first repository that has it.
+     * Copies the artifact from the first repository that has it. Repositories whose release or snapshot policy
+     * does not allow the version are skipped, as in Maven.
      *
-     * @param repositoryUrls the repository base URLs to try, in order
+     * @param repositories   the repositories to try, in order
      * @param groupId        the group ID
      * @param artifactId     the artifact ID
      * @param version        the version (may be a {@code -SNAPSHOT} version)
@@ -74,13 +77,18 @@ public class MavenRepositoryFetcher {
      * @param targetFile     the file to write the artifact to
      * @return {@code true} if the artifact was fetched
      */
-    public static boolean fetch(List<String> repositoryUrls, String groupId, String artifactId, String version,
-                                String type, File targetFile) {
+    public static boolean fetch(List<MavenRepository> repositories, String groupId, String artifactId,
+                                String version, String type, File targetFile) {
 
-        if (repositoryUrls == null) {
+        if (repositories == null) {
             return false;
         }
-        for (String repositoryUrl : repositoryUrls) {
+        Set<String> triedUrls = new HashSet<>();
+        for (MavenRepository repository : repositories) {
+            String repositoryUrl = repository.getUrl();
+            if (!repository.allows(version) || !triedUrls.add(repositoryUrl)) {
+                continue;
+            }
             try {
                 if (fetchFromRepository(repositoryUrl, groupId, artifactId, version, type, targetFile)) {
                     LOGGER.log(Level.INFO, "Fetched " + artifactId + "-" + version + "." + type

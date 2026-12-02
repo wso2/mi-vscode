@@ -94,7 +94,8 @@ public class MavenWrapperTest {
         // The project POM has an invalid dependency, which would make Maven reject it.
         Files.writeString(project.resolve("pom.xml"), "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">"
                 + "<properties><repo.host>repo.example.com</repo.host></properties>"
-                + "<repositories><repository><id>github</id><url>https://${repo.host}/maven</url></repository>"
+                + "<repositories><repository><id>github</id><url>https://${repo.host}/maven</url>"
+                + "<snapshots><enabled>false</enabled></snapshots></repository>"
                 + "</repositories><dependencies><dependency><groupId>com.example</groupId>"
                 + "<artifactId>broken</artifactId><version>${undefined}</version></dependency></dependencies>"
                 + "</project>");
@@ -115,7 +116,8 @@ public class MavenWrapperTest {
                 project.toString()));
 
         String pom = Files.readString(recordedPom);
-        assertTrue(pom.contains("<id>github</id><url>https://repo.example.com/maven</url>"), pom);
+        assertTrue(pom.contains("<id>github</id><url>https://repo.example.com/maven</url>"
+                + "<releases><enabled>true</enabled></releases><snapshots><enabled>false</enabled></snapshots>"), pom);
         assertFalse(pom.contains("broken"), pom);
         // The wrapper still finds the project's .mvn directory.
         assertEquals(project.toFile().getAbsolutePath(), Files.readString(recordedBaseDir));

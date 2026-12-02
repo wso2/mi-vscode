@@ -15,6 +15,7 @@
 package org.eclipse.lemminx.synapse.parser;
 
 import org.eclipse.lemminx.customservice.synapse.parser.DependencyDetails;
+import org.eclipse.lemminx.customservice.synapse.parser.pom.MavenRepository;
 import org.eclipse.lemminx.customservice.synapse.parser.pom.PomPropertyResolver;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -23,8 +24,11 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Tests for {@link PomPropertyResolver} covering consolidated projects whose modules refer to versions through
@@ -145,6 +149,19 @@ public class PomPropertyResolverTest {
     }
 
     @Test
+    public void testMavenConfigCommentLinesIgnored() throws IOException {
+
+        Path world = createConsolidatedProject();
+        Path mvn = Files.createDirectories(root.resolve(".mvn"));
+        Files.writeString(mvn.resolve("maven.config"), "-Dlib.version=2.0.0\n# -Dlib.version=1.0.0\n");
+        DependencyDetails dep = dependency("com.example", "hello-lib", "${lib.version}");
+
+        PomPropertyResolver.resolveDependencies(world.toString(), List.of(dep));
+
+        assertEquals("2.0.0", dep.getVersion());
+    }
+
+    @Test
     public void testUnknownPlaceholderAndLiteralVersionLeftUnchanged() throws IOException {
 
         Path world = createConsolidatedProject();
@@ -184,7 +201,8 @@ public class PomPropertyResolverTest {
                         + "<url>file://${user.home}/mi-repro/remote-repo</url></repository></repositories>"
                         + "<dependencies>"));
 
-        List<String> urls = PomPropertyResolver.loadFromProjectPom(world.toString()).getRepositoryUrls();
+        List<String> urls = PomPropertyResolver.loadFromProjectPom(world.toString()).getRepositories().stream()
+                .map(MavenRepository::getUrl).collect(Collectors.toList());
 
         assertEquals(List.of("file://" + System.getProperty("user.home") + "/mi-repro/remote-repo",
                 "https://repo.example.com/maven"), urls);
@@ -242,9 +260,49 @@ public class PomPropertyResolverTest {
                 "<repositories><repository><id>shared</id><url>https://child.example.com/maven</url>"
                         + "</repository></repositories><dependencies>"));
 
-        List<String> urls = PomPropertyResolver.loadFromProjectPom(world.toString()).getRepositoryUrls();
+        List<String> urls = PomPropertyResolver.loadFromProjectPom(world.toString()).getRepositories().stream()
+                .map(MavenRepository::getUrl).collect(Collectors.toList());
 
         assertEquals(List.of("https://child.example.com/maven", "https://root.example.com/maven"), urls);
+    }
+
+    @Test
+    public void testRepositoryPoliciesInheritedFromParentPom() throws IOException {
+
+        Path world = createConsolidatedProject();
+        Files.writeString(root.resolve("pom.xml"), ROOT_POM.replace("<modules>",
+                "<repositories><repository><id>snapshots-only</id><url>https://repo.example.com/snapshots</url>"
+                        + "<releases><enabled>${releases.enabled}</enabled></releases></repository>"
+                        + "</repositories><modules>").replace("<properties>",
+                "<properties><releases.enabled>false</releases.enabled>"));
+
+        List<MavenRepository> repositories = PomPropertyResolver.loadFromProjectPom(world.toString())
+                .getRepositories();
+
+        assertEquals(1, repositories.size());
+        assertFalse(repositories.get(0).isReleasesEnabled());
+        assertTrue(repositories.get(0).isSnapshotsEnabled());
+    }
+
+    @Test
+    public void testSameUrlWithDifferentIdsKeepsBothPolicies() throws IOException {
+
+        Path world = createConsolidatedProject();
+        Files.writeString(world.resolve("pom.xml"), modulePom("hello-world", "").replace("<dependencies>",
+                "<repositories>"
+                        + "<repository><id>shared-snapshots</id><url>https://repo.example.com/maven</url>"
+                        + "<releases><enabled>false</enabled></releases></repository>"
+                        + "<repository><id>shared-releases</id><url>https://repo.example.com/maven</url>"
+                        + "<snapshots><enabled>false</enabled></snapshots></repository>"
+                        + "<repository><id>shared-releases</id><url>https://repo.example.com/maven</url></repository>"
+                        + "</repositories><dependencies>"));
+
+        List<MavenRepository> repositories = PomPropertyResolver.loadFromProjectPom(world.toString())
+                .getRepositories();
+
+        assertEquals(2, repositories.size());
+        assertTrue(repositories.stream().anyMatch(repository -> repository.allows("1.0.0")));
+        assertTrue(repositories.stream().anyMatch(repository -> repository.allows("1.0.0-SNAPSHOT")));
     }
 
     @Test

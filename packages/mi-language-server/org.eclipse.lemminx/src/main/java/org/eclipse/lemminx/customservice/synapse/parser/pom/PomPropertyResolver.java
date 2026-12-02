@@ -30,8 +30,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -58,6 +56,9 @@ public class PomPropertyResolver {
     private static final int MAX_RESOLVE_ITERATIONS = 10;
 
     private static final String REPOSITORIES = "repositories";
+    private static final String RELEASES = "releases";
+    private static final String SNAPSHOTS = "snapshots";
+    private static final String ENABLED = "enabled";
     private static final String REPOSITORY = "repository";
     private static final String URL = "url";
     private static final String ID = "id";
@@ -105,39 +106,29 @@ public class PomPropertyResolver {
     }
 
     /**
-     * Returns the resolved {@code <repositories>} URLs of the POM, followed by those of its parents.
-     *
-     * @return the repository URLs
+     * Returns the {@code <repositories>} of the POM, followed by those of its parents, with properties resolved.
+     * Repositories with an unresolved URL are skipped.
      */
-    public List<String> getRepositoryUrls() {
+    public List<MavenRepository> getRepositories() {
 
-        Set<String> urls = new LinkedHashSet<>();
-        for (Repository repository : repositories) {
-            String rawUrl = repository.url;
-            String url = resolve(rawUrl);
-            if (StringUtils.isNotBlank(url) && !hasPlaceholder(url)) {
-                urls.add(url.trim());
-            } else {
-                LOGGER.log(Level.WARNING, "Skipping repository with unresolved URL: " + rawUrl);
-            }
-        }
-        return new ArrayList<>(urls);
-    }
-
-    /**
-     * Returns the resolved {@code <repositories>} of the POM and its parents, as id to URL, in the same order as
-     * {@link #getRepositoryUrls()}. Repositories without an id or with an unresolved URL are skipped.
-     */
-    public Map<String, String> getRepositoriesById() {
-
-        Map<String, String> result = new LinkedHashMap<>();
+        List<MavenRepository> result = new ArrayList<>();
+        Set<String> declarations = new HashSet<>();
         for (Repository repository : repositories) {
             String url = resolve(repository.url);
-            if (repository.id != null && StringUtils.isNotBlank(url) && !hasPlaceholder(url)) {
-                result.putIfAbsent(repository.id, url.trim());
+            if (StringUtils.isBlank(url) || hasPlaceholder(url)) {
+                LOGGER.log(Level.WARNING, "Skipping repository with unresolved URL: " + repository.url);
+            } else if (declarations.add(repository.id + " " + url.trim())) {
+                result.add(new MavenRepository(repository.id, url.trim(), isEnabled(repository.releasesEnabled),
+                        isEnabled(repository.snapshotsEnabled)));
             }
         }
         return result;
+    }
+
+    // Like Maven, a policy is enabled unless <enabled> is set to something other than true.
+    private boolean isEnabled(String enabled) {
+
+        return enabled == null || Boolean.parseBoolean(resolve(enabled).trim());
     }
 
     /**
@@ -305,13 +296,22 @@ public class PomPropertyResolver {
         for (int i = 0; i < children.getLength(); i++) {
             Node child = children.item(i);
             if (child.getNodeType() == Node.ELEMENT_NODE && REPOSITORY.equals(getName(child))) {
-                String url = getChildText((Element) child, URL);
+                Element repository = (Element) child;
+                String url = getChildText(repository, URL);
                 if (StringUtils.isNotBlank(url)) {
-                    result.add(new Repository(StringUtils.trimToNull(getChildText((Element) child, ID)), url));
+                    result.add(new Repository(StringUtils.trimToNull(getChildText(repository, ID)), url,
+                            getPolicyEnabled(repository, RELEASES), getPolicyEnabled(repository, SNAPSHOTS)));
                 }
             }
         }
         return result;
+    }
+
+    // Returns the <enabled> value of the <releases> or <snapshots> policy, or null if not set.
+    private static String getPolicyEnabled(Element repository, String policy) {
+
+        Element policyElement = getChild(repository, policy);
+        return policyElement == null ? null : StringUtils.trimToNull(getChildText(policyElement, ENABLED));
     }
 
     /**
@@ -385,11 +385,16 @@ public class PomPropertyResolver {
                 Path config = mvnDir.toPath().resolve(MAVEN_CONFIG);
                 if (Files.isRegularFile(config)) {
                     try {
-                        String content = Files.readString(config);
-                        for (String token : content.split("\\s+")) {
-                            Matcher matcher = MAVEN_CONFIG_PROPERTY.matcher(token.trim());
-                            if (matcher.matches()) {
-                                result.put(matcher.group(1), stripQuotes(matcher.group(2)));
+                        for (String line : Files.readAllLines(config)) {
+                            // Maven ignores lines starting with #.
+                            if (line.trim().startsWith("#")) {
+                                continue;
+                            }
+                            for (String token : line.split("\\s+")) {
+                                Matcher matcher = MAVEN_CONFIG_PROPERTY.matcher(token.trim());
+                                if (matcher.matches()) {
+                                    result.put(matcher.group(1), stripQuotes(matcher.group(2)));
+                                }
                             }
                         }
                     } catch (IOException e) {
@@ -458,11 +463,15 @@ public class PomPropertyResolver {
 
         private final String id;
         private final String url;
+        private final String releasesEnabled;
+        private final String snapshotsEnabled;
 
-        private Repository(String id, String url) {
+        private Repository(String id, String url, String releasesEnabled, String snapshotsEnabled) {
 
             this.id = id;
             this.url = url;
+            this.releasesEnabled = releasesEnabled;
+            this.snapshotsEnabled = snapshotsEnabled;
         }
     }
 }
