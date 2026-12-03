@@ -663,8 +663,14 @@ public class Constant {
     public static final String UNKNOWN = "unknown";
     public static final String USE_LOCAL_MAVEN = "MI.useLocalMaven";
     public static final String OUTPUT_DIRECTORY = "outputDirectory";
+    public static final String MDEP_USE_BASE_VERSION = "mdep.useBaseVersion";
     public static final String OS_TYPE = "os.name";
     public static final String WINDOWS_PREFIX = "win";
+    public static final String MVNW = "mvnw";
+    public static final String MVNW_CMD = "mvnw.cmd";
+    public static final String JAVA_HOME_ENV = "JAVA_HOME";
+    public static final String MAVEN_BASEDIR_ENV = "MAVEN_BASEDIR";
+    public static final String JAVA_HOME_PROPERTY = "java.home";
     public static final String M2_HOME = "M2_HOME";
     public static final String MAVEN_HOME = "maven.home";
     public static final String VSCODE_FOLDER = ".vscode";

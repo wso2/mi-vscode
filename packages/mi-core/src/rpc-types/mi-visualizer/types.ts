@@ -199,6 +199,7 @@ export interface DependencyDetails {
     groupId: string;
     artifact: string;
     version: string;
+    resolvedVersion?: string;
     type?: "zip" | "jar" | "car";
     range?: STRange;
 }

@@ -25,6 +25,8 @@ import java.util.List;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
+import org.eclipse.lemminx.customservice.synapse.parser.pom.PomPropertyResolver;
+
 import static org.eclipse.lemminx.customservice.synapse.parser.pom.PomParser.getPomDetails;
 
 /**
@@ -36,6 +38,24 @@ public class DependencyDownloadManager {
     private static final Logger LOGGER = Logger.getLogger(ConnectorDownloadManager.class.getName());
 
     /**
+     * Reads the POM details with property references (e.g. {@code ${project.version}}) in dependency
+     * coordinates resolved.
+     *
+     * @param projectPath The path to the project directory containing the pom.xml file.
+     * @return the POM details with resolved dependency coordinates.
+     */
+    private static OverviewPageDetailsResponse getResolvedPomDetails(String projectPath) {
+
+        OverviewPageDetailsResponse pomDetailsResponse = new OverviewPageDetailsResponse();
+        getPomDetails(projectPath, pomDetailsResponse);
+        PomPropertyResolver.resolveDependencies(projectPath,
+                pomDetailsResponse.getDependenciesDetails().getConnectorDependencies());
+        PomPropertyResolver.resolveDependencies(projectPath,
+                pomDetailsResponse.getDependenciesDetails().getIntegrationProjectDependencies());
+        return pomDetailsResponse;
+    }
+
+    /**
      * Downloads the dependencies specified in the pom.xml file of the given project.
      *
      * @param projectPath The path to the project directory containing the pom.xml file.
@@ -44,8 +64,7 @@ public class DependencyDownloadManager {
     public static String downloadDependencies(String projectPath) {
 
         LOGGER.log(Level.INFO, "Starting dependency download for project: " + projectPath);
-        OverviewPageDetailsResponse pomDetailsResponse = new OverviewPageDetailsResponse();
-        getPomDetails(projectPath, pomDetailsResponse);
+        OverviewPageDetailsResponse pomDetailsResponse = getResolvedPomDetails(projectPath);
         List<DependencyDetails> connectorDependencies =
                 pomDetailsResponse.getDependenciesDetails().getConnectorDependencies();
         List<DependencyDetails> integrationProjectDependencies =
@@ -89,8 +108,7 @@ public class DependencyDownloadManager {
      */
     public static String refetchIntegrationProjectDependencies(String projectPath) {
 
-        OverviewPageDetailsResponse pomDetailsResponse = new OverviewPageDetailsResponse();
-        getPomDetails(projectPath, pomDetailsResponse);
+        OverviewPageDetailsResponse pomDetailsResponse = getResolvedPomDetails(projectPath);
         List<DependencyDetails> integrationProjectDependencies =
                 pomDetailsResponse.getDependenciesDetails().getIntegrationProjectDependencies();
         Node isVersionedDeployment = pomDetailsResponse.getBuildDetails().getVersionedDeployment();
@@ -187,22 +205,25 @@ public class DependencyDownloadManager {
     }
 
     public static DependencyStatusResponse getDependencyStatusList(String projectPath) {
-        OverviewPageDetailsResponse pomDetailsResponse = new OverviewPageDetailsResponse();
-        getPomDetails(projectPath, pomDetailsResponse);
-        List<DependencyDetails> dependencies = new ArrayList<>(
-                pomDetailsResponse.getDependenciesDetails().getConnectorDependencies()
-        );
-        dependencies.addAll(pomDetailsResponse.getDependenciesDetails().getIntegrationProjectDependencies());
+        OverviewPageDetailsResponse pomDetailsResponse = getResolvedPomDetails(projectPath);
         List<DependencyDetails> downloadedDependencies = new ArrayList<>();
         List<DependencyDetails> pendingDependencies = new ArrayList<>();
         String projectId = new File(projectPath).getName() + "_" + Utils.getHash(projectPath);
         File directory = Path.of(System.getProperty(Constant.USER_HOME), Constant.WSO2_MI, Constant.CONNECTORS,
                 projectId).toFile();
         File downloadDirectory = Path.of(directory.getAbsolutePath(), Constant.DOWNLOADED).toFile();
-        for (DependencyDetails dependency : dependencies) {
+        for (DependencyDetails dependency : pomDetailsResponse.getDependenciesDetails().getConnectorDependencies()) {
             File connector = Path.of(downloadDirectory.getAbsolutePath(),
                     dependency.getArtifact() + Constant.HYPHEN + dependency.getVersion() + Constant.DOT + dependency.getType()).toFile();
             if (connector.exists() && connector.isFile()) {
+                downloadedDependencies.add(dependency);
+            } else {
+                pendingDependencies.add(dependency);
+            }
+        }
+        for (DependencyDetails dependency :
+                pomDetailsResponse.getDependenciesDetails().getIntegrationProjectDependencies()) {
+            if (IntegrationProjectDownloadManager.isDownloaded(projectPath, dependency)) {
                 downloadedDependencies.add(dependency);
             } else {
                 pendingDependencies.add(dependency);

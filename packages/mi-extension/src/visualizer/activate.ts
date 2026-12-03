@@ -721,7 +721,7 @@ async function handleConflictingCAppArtifacts(
         .flatMap(cd => allExistingDeps.filter((dep: any) =>
             dep.groupId === cd.groupId &&
             dep.artifact === cd.artifactId &&
-            dep.version === cd.version
+            ((dep.resolvedVersion ?? dep.version) === cd.version || dep.version === cd.version)
         ))
         .filter((dep): dep is NonNullable<typeof dep> => dep !== undefined && dep.range !== undefined);
 

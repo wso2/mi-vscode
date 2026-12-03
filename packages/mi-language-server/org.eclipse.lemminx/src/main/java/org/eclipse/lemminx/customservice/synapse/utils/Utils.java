@@ -39,6 +39,8 @@ import org.eclipse.lemminx.customservice.synapse.connectors.entity.ConnectorActi
 import org.eclipse.lemminx.customservice.synapse.directoryTree.legacyBuilder.utils.ProjectType;
 import org.eclipse.lemminx.customservice.synapse.parser.OverviewPageDetailsResponse;
 import org.eclipse.lemminx.customservice.synapse.parser.pom.PomParser;
+import org.eclipse.lemminx.customservice.synapse.parser.pom.MavenRepository;
+import org.eclipse.lemminx.customservice.synapse.parser.pom.PomPropertyResolver;
 import org.eclipse.lemminx.customservice.synapse.resourceFinder.pojo.Resource;
 import org.eclipse.lemminx.customservice.synapse.resourceFinder.pojo.ResourceResponse;
 import org.eclipse.lemminx.dom.DOMAttr;
@@ -115,6 +117,7 @@ import javax.imageio.ImageIO;
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.parsers.ParserConfigurationException;
 import javax.xml.transform.OutputKeys;
 import javax.xml.transform.Transformer;
 import javax.xml.transform.TransformerFactory;
@@ -1568,6 +1571,143 @@ public class Utils {
         return sanitizedTag;
     }
 
+    /**
+     * Copies the artifact to the target directory with Maven {@code dependency:copy}, using the project POM and the
+     * user's Maven settings. The file is named {@code artifactId-version.type}.
+     * <p>
+     * Uses the installed Maven when {@code MI.useLocalMaven} is enabled, otherwise the project's Maven wrapper.
+     * Maven runs on a temporary POM with only the project's repositories, so other dependencies in the project POM
+     * cannot make it fail.
+     *
+     * @return {@code true} if Maven copied the artifact
+     */
+    public static boolean downloadWithMaven(String groupId, String artifactId, String version, String fileType,
+                                            File targetDirectory, String projectPath) {
+
+        if (StringUtils.isBlank(projectPath)) {
+            return false;
+        }
+        if (hasPlaceholder(groupId) || hasPlaceholder(artifactId) || hasPlaceholder(version)) {
+            logger.log(Level.INFO, "Skipping Maven for unresolved dependency " + groupId + ":" + artifactId + ":"
+                    + version);
+            return false;
+        }
+        File mavenWrapper = null;
+        if (!useLocalMaven(projectPath)) {
+            mavenWrapper = findMavenWrapper(projectPath);
+            if (mavenWrapper == null) {
+                logger.log(Level.FINE, "No Maven wrapper found for project " + projectPath);
+                return false;
+            }
+        }
+        Path tempDirectory = null;
+        try {
+            tempDirectory = Files.createTempDirectory("mi-maven-fetch-");
+            File pomFile = tempDirectory.resolve(Constant.POM).toFile();
+            Files.writeString(pomFile.toPath(), createRepositoriesPom(
+                    PomPropertyResolver.loadFromProjectPom(projectPath).getRepositories()), StandardCharsets.UTF_8);
+
+            InvocationRequest request = new DefaultInvocationRequest();
+            request.setBatchMode(true);
+            request.setPomFile(pomFile);
+            request.setBaseDirectory(tempDirectory.toFile());
+            request.setGoals(Collections.singletonList("dependency:copy"));
+            Properties properties = new Properties();
+            properties.setProperty(Constant.ARTIFACT,
+                    String.format("%s:%s:%s:%s", groupId, artifactId, version, fileType));
+            properties.setProperty(Constant.OUTPUT_DIRECTORY, targetDirectory.getAbsolutePath());
+            // Name snapshots artifactId-1.0.0-SNAPSHOT.type rather than with the deployed timestamp.
+            properties.setProperty(Constant.MDEP_USE_BASE_VERSION, Boolean.TRUE.toString());
+            request.setProperties(properties);
+
+            Invoker invoker = new DefaultInvoker();
+            if (mavenWrapper != null) {
+                invoker.setMavenHome(mavenWrapper.getParentFile());
+                invoker.setMavenExecutable(mavenWrapper);
+                // Maven runs in the temporary directory, so point the wrapper at its own .mvn directory.
+                request.addShellEnvironment(Constant.MAVEN_BASEDIR_ENV, mavenWrapper.getParentFile().getAbsolutePath());
+                if (StringUtils.isBlank(System.getenv(Constant.JAVA_HOME_ENV))) {
+                    request.setJavaHome(new File(System.getProperty(Constant.JAVA_HOME_PROPERTY)));
+                }
+            } else {
+                invoker.setMavenHome(new File(getMavenHome()));
+            }
+
+            InvocationResult result = invoker.execute(request);
+            if (result.getExitCode() != 0) {
+                throw new IllegalStateException("Maven build failed. Exit code: " + result.getExitCode(),
+                        result.getExecutionException());
+            }
+            logger.log(Level.INFO, "Dependency downloaded via " + (mavenWrapper != null ? mavenWrapper : "local maven")
+                    + ": " + artifactId);
+            return true;
+        } catch (Exception e) {
+            logger.log(Level.WARNING, "Error occurred while downloading dependency with Maven: "
+                    + artifactId + "-" + version + ". Error: " + e.getMessage());
+            return false;
+        } finally {
+            if (tempDirectory != null) {
+                try {
+                    deleteDirectory(tempDirectory);
+                } catch (IOException e) {
+                    logger.log(Level.FINE, "Could not delete " + tempDirectory + ": " + e.getMessage());
+                }
+            }
+        }
+    }
+
+    private static boolean hasPlaceholder(String value) {
+
+        return value != null && value.contains("${");
+    }
+
+    private static String createRepositoriesPom(List<MavenRepository> repositories) {
+
+        StringBuilder pom = new StringBuilder()
+                .append("<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n")
+                .append("  <modelVersion>4.0.0</modelVersion>\n")
+                .append("  <groupId>org.wso2.mi.tooling</groupId>\n")
+                .append("  <artifactId>dependency-fetch</artifactId>\n")
+                .append("  <version>1.0.0</version>\n")
+                .append("  <packaging>pom</packaging>\n")
+                .append("  <repositories>\n");
+        for (MavenRepository repository : repositories) {
+            // Maven requires an id, and uses it to find credentials in settings.xml.
+            if (repository.getId() == null) {
+                continue;
+            }
+            pom.append("    <repository><id>").append(StringEscapeUtils.escapeXml10(repository.getId()))
+                    .append("</id><url>").append(StringEscapeUtils.escapeXml10(repository.getUrl()))
+                    .append("</url><releases><enabled>").append(repository.isReleasesEnabled())
+                    .append("</enabled></releases><snapshots><enabled>").append(repository.isSnapshotsEnabled())
+                    .append("</enabled></snapshots></repository>\n");
+        }
+        return pom.append("  </repositories>\n</project>\n").toString();
+    }
+
+    public static File findMavenWrapper(String projectPath) {
+
+        boolean isWindows = System.getProperty(Constant.OS_TYPE).toLowerCase().contains(Constant.WINDOWS_PREFIX);
+        String wrapperName = isWindows ? Constant.MVNW_CMD : Constant.MVNW;
+        File directory = new File(projectPath).getAbsoluteFile();
+        while (directory != null) {
+            File wrapper = new File(directory, wrapperName);
+            if (wrapper.isFile()) {
+                if (!isWindows && !wrapper.canExecute()) {
+                    logger.log(Level.WARNING, "Maven wrapper is not executable: " + wrapper);
+                    return null;
+                }
+                return wrapper;
+            }
+            File parent = directory.getParentFile();
+            if (parent == null || !new File(parent, Constant.POM).isFile()) {
+                return null;
+            }
+            directory = parent;
+        }
+        return null;
+    }
+
     public static void downloadConnector(String groupId, String artifactId, String version, File targetDirectory,
             String fileType, String projectPath) throws IOException {
 
@@ -1575,39 +1715,32 @@ public class Utils {
             throw new IOException("Failed to create download directory: " + targetDirectory.getAbsolutePath());
         }
 
+        // Default to zip if fileType is not specified
+        String effectiveFileType = StringUtils.isBlank(fileType) ? Constant.ZIP_EXTENSION_NO_DOT : fileType;
+
         boolean useLocalMaven = false;
         if (StringUtils.isNotBlank(projectPath)) {
             useLocalMaven = useLocalMaven(projectPath);
         }
 
-        if (useLocalMaven) {
-            try {
-                InvocationRequest request = new DefaultInvocationRequest();
-                request.setPomFile(new File(Constant.POM));
-                request.setGoals(Collections.singletonList("dependency:copy"));
-                Properties properties = new Properties();
-                properties.setProperty(Constant.ARTIFACT,
-                        String.format("%s:%s:%s:%s", groupId, artifactId, version, Constant.ZIP_EXTENSION_NO_DOT));
-                properties.setProperty(Constant.OUTPUT_DIRECTORY, targetDirectory.getAbsolutePath());
-                request.setProperties(properties);
-
-                Invoker invoker = new DefaultInvoker();
-                invoker.setMavenHome(new File(getMavenHome()));
-
-                InvocationResult result = invoker.execute(request);
-                if (result.getExitCode() != 0) {
-                    throw new IllegalStateException("Maven build failed. Exit code: " + result.getExitCode(), result.getExecutionException());
-                }
-                logger.log(Level.INFO, "Dependency downloaded via local maven: " + artifactId);
-                return;
-            } catch (Exception e) {
-                logger.log(Level.SEVERE, "Error occurred while downloading dependency from local maven: "
-                        + artifactId + "-" + version + ". Error: " + e.getMessage());
-            }
+        if (useLocalMaven && downloadWithMaven(groupId, artifactId, version, effectiveFileType, targetDirectory,
+                projectPath)) {
+            return;
         }
+        try {
+            downloadFromNexus(groupId, artifactId, version, targetDirectory, effectiveFileType);
+        } catch (IOException e) {
+            if (!useLocalMaven && downloadWithMaven(groupId, artifactId, version, effectiveFileType, targetDirectory,
+                    projectPath)) {
+                return;
+            }
+            throw e;
+        }
+    }
 
-        // Default to zip if fileType is not specified
-        String effectiveFileType = StringUtils.isEmpty(fileType) ? Constant.ZIP_EXTENSION_NO_DOT : fileType;
+    private static void downloadFromNexus(String groupId, String artifactId, String version,
+                                              File targetDirectory, String effectiveFileType) throws IOException {
+
         String urlString = String.format("https://maven.wso2.org/nexus/content/groups/public/%s/%s/%s/%s-%s.%s",
                 groupId.replace(".", "/"), artifactId, version, artifactId, version, effectiveFileType);
         File targetFile = new File(targetDirectory, String.format("%s-%s.%s", artifactId, version, effectiveFileType));
@@ -1633,13 +1766,20 @@ public class Utils {
                         + connection.getResponseMessage());
             }
 
-            try (BufferedInputStream in = new BufferedInputStream(connection.getInputStream());
-                 FileOutputStream fileOutputStream = new FileOutputStream(targetFile)) {
-                byte[] dataBuffer = new byte[1024];
-                int bytesRead;
-                while ((bytesRead = in.read(dataBuffer, 0, 1024)) != -1) {
-                    fileOutputStream.write(dataBuffer, 0, bytesRead);
+            // Download to a temporary file so a failed transfer never leaves a partial file at the target.
+            Path tempFile = Files.createTempFile(targetDirectory.toPath(), targetFile.getName(), ".part");
+            try {
+                try (BufferedInputStream in = new BufferedInputStream(connection.getInputStream());
+                     FileOutputStream fileOutputStream = new FileOutputStream(tempFile.toFile())) {
+                    byte[] dataBuffer = new byte[1024];
+                    int bytesRead;
+                    while ((bytesRead = in.read(dataBuffer, 0, 1024)) != -1) {
+                        fileOutputStream.write(dataBuffer, 0, bytesRead);
+                    }
                 }
+                Files.move(tempFile, targetFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            } finally {
+                Files.deleteIfExists(tempFile);
             }
         } catch (FileNotFoundException notFound) {
             throw notFound;
@@ -1794,6 +1934,22 @@ public class Utils {
 
         logger.log(Level.WARNING, "Could not determine Maven home.");
         return mavenHome;
+    }
+
+    /**
+     * Creates an XML parser hardened against XXE attacks.
+     */
+    public static DocumentBuilder newSecureDocumentBuilder() throws ParserConfigurationException {
+
+        DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+        factory.setNamespaceAware(false);
+        factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
+        factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+        factory.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
+        factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+        factory.setExpandEntityReferences(false);
+        return factory.newDocumentBuilder();
     }
 
     public static boolean useLocalMaven(String projectPath) {

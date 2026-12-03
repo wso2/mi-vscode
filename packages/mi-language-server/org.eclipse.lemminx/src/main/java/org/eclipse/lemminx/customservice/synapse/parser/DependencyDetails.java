@@ -20,6 +20,7 @@ public class DependencyDetails {
     private String groupId;
     private String artifact;
     private String version;
+    private String resolvedVersion;
     private String type;
     private Range range;
 
@@ -35,6 +36,10 @@ public class DependencyDetails {
 
     public void setVersion(String version) {
         this.version = version;
+    }
+
+    public void setResolvedVersion(String resolvedVersion) {
+        this.resolvedVersion = resolvedVersion;
     }
 
     public void setType(String type) {
@@ -55,6 +60,10 @@ public class DependencyDetails {
 
     public String getVersion() {
         return this.version;
+    }
+
+    public String getResolvedVersion() {
+        return this.resolvedVersion;
     }
 
     public String getType() {

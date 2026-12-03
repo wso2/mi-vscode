@@ -74,6 +74,7 @@ import {
     MavenDeployPluginDetails,
     ProjectConfig,
     ReloadDependenciesRequest,
+    DependencyDetails,
     DependencyStatusResponse,
     ExecuteRemoteDeployParams,
     DeployConfigParam,
@@ -377,26 +378,24 @@ export class MiVisualizerRpcManager implements MIVisualizerAPI {
                         ...(existingDependencies.otherDependencies || [])
                     ];
 
+                    const findExistingDep = (newDep: DependencyDetails) => allExistingDeps.find(existing =>
+                        existing.groupId === newDep.groupId &&
+                        existing.artifact === newDep.artifact &&
+                        existing.version === newDep.version
+                    );
+                    // Failures are reported with resolved versions, so resolve references such as ${project.version}.
+                    const toDependencyString = (newDep: DependencyDetails) =>
+                        `${newDep.groupId}-${newDep.artifact}-${findExistingDep(newDep)?.resolvedVersion || newDep.version}`;
+
                     // Find and remove failed dependencies that are in newDependencies
                     const dependenciesToRemove = params.newDependencies
-                        .filter(newDep => {
-                            const dependencyString = `${newDep.groupId}-${newDep.artifact}-${newDep.version}`;
-                            return allFailedDependencies.includes(dependencyString);
-                        })
-                        .map(newDep => {
-                            const existingDep = allExistingDeps.find(existing =>
-                                existing.groupId === newDep.groupId &&
-                                existing.artifact === newDep.artifact &&
-                                existing.version === newDep.version
-                            );
-                            return existingDep;
-                        })
+                        .filter(newDep => allFailedDependencies.includes(toDependencyString(newDep)))
+                        .map(newDep => findExistingDep(newDep))
                         .filter((dep): dep is NonNullable<typeof dep> => dep !== undefined);
 
                     if (dependenciesToRemove.length > 0) {
                         reloadDependenciesResult = false;
-                        const newDep = params.newDependencies[0];
-                        const dependencyString = `${newDep.groupId}-${newDep.artifact}-${newDep.version}`;
+                        const dependencyString = toDependencyString(params.newDependencies[0]);
                         
                         let warningMessage = "";
                         if (connectorsNotDownloaded.includes(dependencyString)) {
