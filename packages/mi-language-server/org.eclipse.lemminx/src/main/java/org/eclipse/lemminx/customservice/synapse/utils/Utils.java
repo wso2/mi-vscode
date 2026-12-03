@@ -1622,6 +1622,7 @@ public class Utils {
 
             Invoker invoker = new DefaultInvoker();
             if (mavenWrapper != null) {
+                invoker.setMavenHome(mavenWrapper.getParentFile());
                 invoker.setMavenExecutable(mavenWrapper);
                 // Maven runs in the temporary directory, so point the wrapper at its own .mvn directory.
                 request.addShellEnvironment(Constant.MAVEN_BASEDIR_ENV, mavenWrapper.getParentFile().getAbsolutePath());
