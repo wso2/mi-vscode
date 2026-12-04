@@ -32,6 +32,8 @@ jobs:
   publish:
     name: Publish vsix to marketplaces
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.vsix.outputs.version }}
     env:
       THREAD_KEY: mi-release-${{ github.event.inputs.workflowRunId }}
     steps:
@@ -88,7 +90,7 @@ jobs:
            | jq -r .id` && \
            updateResponse=`curl -X PATCH -H "Accept: application/vnd.github.v3+json" \
           -H "Authorization:token ${{ github.token }}" \
-            -d '{"draft":false,"prerelease":false}' \
+            -d '{"draft":false,"prerelease":false,"make_latest":"true"}' \
             https://api.github.com/repos/${REPO}/releases/$id`
 
           if [ $? -eq 0 ]; then
@@ -207,8 +209,48 @@ jobs:
             "${{ secrets.MI_TEAM_CHAT_API }}" \
             -d "$body"
 
+  PublishLSToNexus:
+    name: Publish language server to Nexus
+    needs: publish
+    if: ${{ github.event.inputs.isPreRelease == 'false' }}
+    runs-on: ubuntu-latest
+    env:
+      LS_VERSION: ${{ needs.publish.outputs.version }}
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.EXTENSION_NAME }}-${{ needs.publish.outputs.version }}
+          persist-credentials: false
+
+      - name: Set up JDK 11
+        uses: actions/setup-java@v4
+        with:
+          java-version: '11'
+          distribution: 'temurin'
+          cache: 'maven'
+          server-id: nexus-releases
+          server-username: NEXUS_USERNAME
+          server-password: NEXUS_PASSWORD
+
+      - name: Verify language server version
+        working-directory: packages/mi-language-server
+        run: |
+          lsVersion=$(./mvnw -B -q help:evaluate -Dexpression=project.version -DforceStdout)
+          if [ "$lsVersion" != "$LS_VERSION" ]; then
+            echo "Error: Language server version ($lsVersion) at the release tag does not match the extension version ($LS_VERSION)"
+            exit 1
+          fi
+
+      - name: Deploy language server to Nexus
+        working-directory: packages/mi-language-server
+        run: ./mvnw -B clean deploy -DskipTests -Pci
+        env:
+          NEXUS_USERNAME: ${{ secrets.NEXUS_USERNAME }}
+          NEXUS_PASSWORD: ${{ secrets.NEXUS_PASSWORD }}
+
   NotifyFailure:
-    needs: [publish]
+    needs: [publish, PublishLSToNexus]
     if: ${{ always() && contains(needs.*.result, 'failure') && github.repository == 'wso2/mi-vscode' }}
     runs-on: ubuntu-latest
     steps:
