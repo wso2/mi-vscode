@@ -28,7 +28,11 @@ runs:
     - name: Add MI git changes
       if: ${{ inputs.mi == 'true' }}
       shell: bash
-      run: git add packages/mi-extension/package.json
+      run: |
+        git add packages/mi-extension/package.json \
+          packages/mi-language-server/package.json \
+          packages/mi-language-server/pom.xml \
+          packages/mi-language-server/org.eclipse.lemminx/pom.xml
 
     - name: Commit version
       shell: bash

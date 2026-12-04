@@ -1,5 +1,5 @@
 name: 'Release vsix to github and notify'
-description: 'Creates a GitHub release with the VSIX asset and sends a Google Chat notification'
+description: 'Creates a GitHub release with the VSIX and language server assets and sends a Google Chat notification'
 inputs:
   repo:
     description: 'Github repository name'
@@ -14,6 +14,9 @@ inputs:
     description: 'Google Chat thread key for grouping release notifications'
     required: false
     default: ''
+  lsPath:
+    description: 'Directory holding the built language server jars to attach to the release'
+    required: true
 
 runs:
   using: "composite"
@@ -31,17 +34,61 @@ runs:
         echo "version=$version" >> $GITHUB_OUTPUT
         echo "extensionName=$extensionName" >> $GITHUB_OUTPUT
 
+    - name: Package language server
+      shell: bash
+      id: ls
+      run: |
+        # Composite actions do not enforce required inputs, so validate explicitly.
+        if [ -z "${{ inputs.lsPath }}" ]; then
+          echo "Error: lsPath input is required"
+          exit 1
+        fi
+        shopt -s nullglob
+        jars=(${{ inputs.lsPath }}/mi-language-server-[0-9]*.jar)
+        lsJar=""
+        for jar in "${jars[@]}"; do
+          [[ "$jar" == *-tests.jar || "$jar" == *-sources.jar || "$jar" == *-javadoc.jar ]] && continue
+          lsJar="$jar"
+        done
+        if [ -z "$lsJar" ]; then
+          echo "Error: No language server jar found in ${{ inputs.lsPath }}"
+          exit 1
+        fi
+        lsName=$(basename "$lsJar" .jar)
+        lsVersion=${lsName#mi-language-server-}
+        if [ "$lsVersion" != "${{ steps.vsix.outputs.version }}" ]; then
+          echo "Error: Language server version ($lsVersion) does not match extension version (${{ steps.vsix.outputs.version }})"
+          exit 1
+        fi
+        zip -j "${lsName}.zip" ${{ inputs.lsPath }}/*.jar -x '*-tests.jar' '*-sources.jar' '*-javadoc.jar'
+        echo "zipName=${lsName}.zip" >> $GITHUB_OUTPUT
+
     - name: Create a release in ${{ inputs.repo }} repo
       shell: bash
       run: |
-        createResponse=`curl -X POST  -H "Accept: application/vnd.github.v3+json" \
-        -H "Authorization:token ${{ github.token }}" -d '{"tag_name":"v${{ steps.vsix.outputs.version }}", \
-        "draft":false, "name": "Release v${{ steps.vsix.outputs.version }}", "prerelease":true}' \
-        https://api.github.com/repos/${{ inputs.repo }}/releases` \
-          && id=`echo "$createResponse" | sed -n -e 's/"id":\ \([0-9]\+\),/\1/p' | head -n 1 | sed 's/[[:blank:]]//g'` && \
-          uploadResponse=`curl -X POST -H "Authorization:token ${{ github.token }}" -H "Content-Type:application/octet-stream" \
-          --data-binary @${{ steps.vsix.outputs.vsixName }} \
-          https://uploads.github.com/repos/${{ inputs.repo }}/releases/$id/assets?name=${{ steps.vsix.outputs.vsixName }}`
+        set -euo pipefail
+        # Always created as a pre-release. The publish workflow promotes it and marks it as latest.
+        payload=$(jq -n \
+          --arg tag "v${{ steps.vsix.outputs.version }}" \
+          --arg name "Release v${{ steps.vsix.outputs.version }}" \
+          '{tag_name: $tag, name: $name, draft: false, prerelease: true, make_latest: "false"}')
+        createResponse=$(curl --fail-with-body -X POST -H "Accept: application/vnd.github.v3+json" \
+          -H "Authorization:token ${{ github.token }}" -d "$payload" \
+          https://api.github.com/repos/${{ inputs.repo }}/releases)
+        id=$(echo "$createResponse" | jq -r '.id // empty')
+        if [ -z "$id" ]; then
+          echo "Failed to parse release id from response:"
+          echo "$createResponse"
+          exit 1
+        fi
+
+        upload() {
+          curl --fail-with-body -X POST -H "Authorization:token ${{ github.token }}" -H "Content-Type:application/octet-stream" \
+            --data-binary @"$1" \
+            "https://uploads.github.com/repos/${{ inputs.repo }}/releases/$id/assets?name=$1"
+        }
+        upload "${{ steps.vsix.outputs.vsixName }}"
+        upload "${{ steps.ls.outputs.zipName }}"
 
     - name: "Release Notification"
       shell: bash

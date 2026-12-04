@@ -51,6 +51,30 @@ runs:
         isPreRelease: ${{ inputs.isPreRelease }}
         version: ${{ inputs.version }}
 
+    - name: Sync MI language server version with the extension
+      if: ${{ inputs.mi == 'true' }}
+      shell: bash
+      run: |
+        version=$(node -p "require('./packages/mi-extension/package.json').version")
+        echo "Setting MI language server version to $version"
+        node -e '
+          const fs = require("fs");
+          const version = process.argv[1];
+          for (const pom of ["packages/mi-language-server/pom.xml", "packages/mi-language-server/org.eclipse.lemminx/pom.xml"]) {
+            const content = fs.readFileSync(pom, "utf8");
+            const updated = content.replace(/<version>[^<]*<\/version>/, `<version>${version}</version>`);
+            if (updated === content && !content.includes(`<version>${version}</version>`)) {
+              console.error(`Failed to update version in ${pom}`);
+              process.exit(1);
+            }
+            fs.writeFileSync(pom, updated);
+          }
+          const pkgPath = "packages/mi-language-server/package.json";
+          const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+          pkg.version = version;
+          fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n");
+        ' "$version"
+
     - name: Copy .env.example to .env
       shell: bash
       run: |
