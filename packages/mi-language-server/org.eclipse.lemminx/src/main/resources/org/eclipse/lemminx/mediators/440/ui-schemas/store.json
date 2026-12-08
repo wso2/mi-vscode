@@ -20,24 +20,32 @@
     {
       "type": "attribute",
       "value": {
-        "name": "onStoreSequence",
-        "displayName": "On Store Sequence",
-        "inputType": "key",
-        "defaultValue": "",
-        "required": false,
-        "helpTip": "",
-        "keyType": "sequence"
-      }
-    },
-    {
-      "type": "attribute",
-      "value": {
         "name": "traceFilter",
         "displayName": "Enable Trace Filter",
         "inputType": "checkbox",
         "defaultValue": "false",
         "helpTip": "Enable Trace Filter",
         "required": "false"
+      }
+    },
+    {
+      "type": "attributeGroup",
+      "value": {
+        "groupName": "Advanced",
+        "elements": [
+          {
+            "type": "attribute",
+            "value": {
+              "name": "onStoreSequence",
+              "displayName": "On Store Sequence",
+              "inputType": "key",
+              "defaultValue": "",
+              "required": false,
+              "helpTip": "",
+              "keyType": "sequence"
+            }
+          }
+        ]
       }
     },
     {

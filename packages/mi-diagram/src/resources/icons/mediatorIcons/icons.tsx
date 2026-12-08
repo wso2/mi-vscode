@@ -152,7 +152,7 @@ export function getMediatorIconsFromFont(mediator: string, isMostPopular?: boole
             icon = (<Icon name="DBReport" sx={{ height: 25, width: 25, fontSize: 23, color: color }} />);
             break;
         case MEDIATORS.DROP.toLowerCase():
-            icon = (<Icon name="Drop" sx={{ height: 35, width: 25, fontSize: 25, color: color }} />);
+            icon = (<Icon name="Drop" sx={{ height: 25, width: 25, fontSize: 15, color: color }} />);
             break;
         case MEDIATORS.ENRICH.toLowerCase():
             icon = (<Icon name="Enrich" sx={{ height: 30, width: 25, fontSize: 25, color: color }} />);

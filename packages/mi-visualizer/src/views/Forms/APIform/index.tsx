@@ -672,20 +672,6 @@ export function APIWizard({ apiData, path }: APIWizardProps) {
                 placeholder="/"
                 {...renderProps("apiContext")}
             />
-            {apiData && (
-                <>
-                    <TextField
-                        label="Host Name"
-                        placeholder="Host Name"
-                        {...renderProps("hostName")}
-                    />
-                    <TextField
-                        label="Port"
-                        placeholder="Port"
-                        {...renderProps("port")}
-                    />
-                </>
-            )}
             <FieldGroup>
                 <Dropdown
                     id="version-type"
@@ -798,6 +784,18 @@ export function APIWizard({ apiData, path }: APIWizardProps) {
                             onChange={handleBindsToChange}
                             addParamText="Add Inbound Endpoint"
                             allowDuplicates={false}
+                        />
+                    </FormGroup>
+                    <FormGroup title="Advanced" isCollapsed={true}>
+                        <TextField
+                            label="Host Name"
+                            placeholder="Host Name"
+                            {...renderProps("hostName")}
+                        />
+                        <TextField
+                            label="Port"
+                            placeholder="Port"
+                            {...renderProps("port")}
                         />
                     </FormGroup>
                 </>
