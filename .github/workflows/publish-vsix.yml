@@ -29,8 +29,94 @@ env:
   REPO: wso2/mi-vscode
 
 jobs:
+  # Runs before the marketplace publish so that a Nexus failure leaves nothing published.
+  PublishLSToNexus:
+    name: Publish language server to Nexus
+    if: ${{ github.event.inputs.isPreRelease == 'false' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifact
+        uses: dawidd6/action-download-artifact@v2
+        with:
+          run_id: ${{ github.event.inputs.workflowRunId }}
+          name: VSIX
+          path: vsix
+
+      - name: Get version
+        id: vsix
+        run: |
+          cd vsix
+          unzip -q VSIX.zip
+          file=$(ls ${EXTENSION_NAME}-[0-9]*.[0-9]*.[0-9]*.vsix)
+          fileName=${file##*-}
+          echo "version=${fileName%.*}" >> $GITHUB_OUTPUT
+
+      - name: Check if already deployed
+        id: nexus
+        env:
+          LS_VERSION: ${{ steps.vsix.outputs.version }}
+        run: |
+          # Nexus rejects redeploying a release version, so skip the deploy when rerunning after a later failure.
+          # Individual artifact URLs return 403 anonymously, so read the published version list instead.
+          url="https://maven.wso2.org/nexus/content/repositories/releases/org/wso2/language/server/mi-language-server/maven-metadata.xml"
+          status=$(curl -s -o metadata.xml -w "%{http_code}" "$url")
+          if [ "$status" = "404" ]; then
+            echo "deployed=false" >> $GITHUB_OUTPUT
+          elif [ "$status" != "200" ]; then
+            echo "Error: Unexpected HTTP $status while reading $url"
+            exit 1
+          elif grep -qF "<version>${LS_VERSION}</version>" metadata.xml; then
+            echo "Language server $LS_VERSION is already in Nexus, skipping deploy"
+            echo "deployed=true" >> $GITHUB_OUTPUT
+          else
+            echo "deployed=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Checkout release tag
+        if: ${{ steps.nexus.outputs.deployed == 'false' }}
+        uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.EXTENSION_NAME }}-${{ steps.vsix.outputs.version }}
+          path: repo
+          persist-credentials: false
+
+      - name: Set up JDK 11
+        if: ${{ steps.nexus.outputs.deployed == 'false' }}
+        uses: actions/setup-java@v4
+        with:
+          java-version: '11'
+          distribution: 'temurin'
+          cache: 'maven'
+          cache-dependency-path: repo/packages/mi-language-server/**/pom.xml
+          server-id: nexus-releases
+          server-username: NEXUS_USERNAME
+          server-password: NEXUS_PASSWORD
+
+      - name: Verify language server version
+        if: ${{ steps.nexus.outputs.deployed == 'false' }}
+        working-directory: repo/packages/mi-language-server
+        env:
+          LS_VERSION: ${{ steps.vsix.outputs.version }}
+        run: |
+          lsVersion=$(./mvnw -B -q help:evaluate -Dexpression=project.version -DforceStdout)
+          if [ "$lsVersion" != "$LS_VERSION" ]; then
+            echo "Error: Language server version ($lsVersion) at the release tag does not match the extension version ($LS_VERSION)"
+            exit 1
+          fi
+
+      - name: Deploy language server to Nexus
+        if: ${{ steps.nexus.outputs.deployed == 'false' }}
+        working-directory: repo/packages/mi-language-server
+        run: ./mvnw -B clean deploy -DskipTests -Pci
+        env:
+          NEXUS_USERNAME: ${{ secrets.NEXUS_USERNAME }}
+          NEXUS_PASSWORD: ${{ secrets.NEXUS_PASSWORD }}
+
   publish:
     name: Publish vsix to marketplaces
+    needs: PublishLSToNexus
+    # Pre-releases skip the Nexus job, so allow "skipped" as well as "success".
+    if: ${{ !cancelled() && (needs.PublishLSToNexus.result == 'success' || needs.PublishLSToNexus.result == 'skipped') }}
     runs-on: ubuntu-latest
     env:
       THREAD_KEY: mi-release-${{ github.event.inputs.workflowRunId }}
@@ -88,7 +174,7 @@ jobs:
            | jq -r .id` && \
            updateResponse=`curl -X PATCH -H "Accept: application/vnd.github.v3+json" \
           -H "Authorization:token ${{ github.token }}" \
-            -d '{"draft":false,"prerelease":false}' \
+            -d '{"draft":false,"prerelease":false,"make_latest":"true"}' \
             https://api.github.com/repos/${REPO}/releases/$id`
 
           if [ $? -eq 0 ]; then
@@ -208,7 +294,7 @@ jobs:
             -d "$body"
 
   NotifyFailure:
-    needs: [publish]
+    needs: [PublishLSToNexus, publish]
     if: ${{ always() && contains(needs.*.result, 'failure') && github.repository == 'wso2/mi-vscode' }}
     runs-on: ubuntu-latest
     steps:
