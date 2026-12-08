@@ -25,17 +25,18 @@ module.exports = {
         if (deps['js-yaml']) deps['js-yaml'] = '4.3.2';
         if (deps['diff']) deps['diff'] = '8.0.3';
         if (deps['eslint']) deps['eslint'] = '^9.27.0';
-        if (deps['fast-xml-parser']) deps['fast-xml-parser'] = '5.12.0';
+        if (deps['fast-xml-parser']) deps['fast-xml-parser'] = '5.12.1';
+        if (deps['unzipper']) deps['unzipper'] = '0.12.4';
         if (deps['esbuild']) deps['esbuild'] = '0.25.12';
         if (deps['lodash']) deps['lodash'] = '4.18.0';
         if (deps['qs']) deps['qs'] = '6.16.1';
         if (deps['hono']) deps['hono'] = '4.12.18'; // CVE-2026-44455 (JSX injection), CVE-2026-44456 (bodyLimit bypass)
         if (deps['@hono/node-server']) deps['@hono/node-server'] = '1.19.13';
         if (deps['@tootallnate/once']) deps['@tootallnate/once'] = '3.0.1';
-        if (deps['dompurify']) deps['dompurify'] = '3.4.17'; // security fixes
+        if (deps['dompurify']) deps['dompurify'] = '3.5.0'; // security fixes
         if (deps['axios']) deps['axios'] = '1.20.0'; // security fixes
         if (deps['body-parser']) deps['body-parser'] = '1.20.9';
-        if (deps['http-proxy-middleware']) deps['http-proxy-middleware'] = '3.0.7'; // security fixes
+        if (deps['http-proxy-middleware']) deps['http-proxy-middleware'] = '3.0.11'; // security fixes
         if (deps['ip-address']) { // security fix: force patch within 10.x range only to avoid breaking consumers on earlier majors
           if (/^[\s\^~><=]*10[.\s]/.test(deps['ip-address'])) {
             deps['ip-address'] = '10.1.1';
@@ -64,12 +65,27 @@ module.exports = {
         }
         if (deps['glob']) {
           if (/^[\s\^~><=]*1[01][.\s]/.test(deps['glob'])) {
-            deps['glob'] = '14.0.2';
+            deps['glob'] = '14.0.6';
           }
         }
         if (deps['ws']) {
           if (/^[\s\^~><=]*8[.\s]/.test(deps['ws'])) {
-            deps['ws'] = '8.21.0'; // security fix
+            deps['ws'] = '8.23.0'; // security fix
+          }
+        }
+        if (deps['cross-spawn']) {
+          if (/^[\s\^~><=]*7[.\s]/.test(deps['cross-spawn'])) {
+            deps['cross-spawn'] = '7.1.1';
+          }
+        }
+        if (deps['terser']) {
+          if (/^[\s\^~><=]*5[.\s]/.test(deps['terser'])) {
+            deps['terser'] = '5.51.3';
+          }
+        }
+        if (deps['websocket-driver']) {
+          if (/^[\s\^~><=]*0\.7[.\s]/.test(deps['websocket-driver'])) {
+            deps['websocket-driver'] = '0.8.3';
           }
         }
         if (deps['protobufjs']) {
@@ -123,7 +139,7 @@ module.exports = {
             currentVersion.startsWith('^9') || currentVersion.startsWith('9') ||
             currentVersion.startsWith('^10') || currentVersion.startsWith('10')
           ) {
-            newVersion = '11.0.1';
+            newVersion = '11.0.10';
           } else if (currentVersion.startsWith('^11') || currentVersion.startsWith('11')) {
             newVersion = /^[\^~]?11(\.0(\.0)?)?$/.test(currentVersion) ? '11.0.1' : currentVersion;
           } else {
