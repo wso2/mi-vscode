@@ -117,16 +117,16 @@ const RuntimeStatus: React.FC<RuntimeStatusProps> = ({
             case 'valid':
                 return {
                     isValid: true,
-                    title: `${config.name} is setup.`,
-                    description: `${config.name} is already setup.`,
+                    title: `${config.name} is configured.`,
+                    description: `${config.name} is already configured.`,
                     showDownload: false,
                     showVersion: false,
                 };
             case 'valid-not-updated':
                 return {
                     isValid: true,
-                    title: `${config.name} is setup.`,
-                    description: `${config.name} is already setup.`,
+                    title: `${config.name} is configured.`,
+                    description: `${config.name} is already configured.`,
                     showDownload: true,
                     showVersion: false,
                 };
@@ -134,7 +134,7 @@ const RuntimeStatus: React.FC<RuntimeStatusProps> = ({
                 // MI runtime must match the project runtime version exactly, while a Java mismatch is only a warning
                 return {
                     isValid: type !== 'MI',
-                    title: `${config.name} is not properly setup`,
+                    title: `${config.name} is not configured correctly.`,
                     description: type === 'MI'
                         ? `${config.name} ${recommendedVersion} is required to run this project.`
                         : `Note: Available ${config.name} (${pathDetails.version}) does not match the recommended version: ${recommendedVersion}`,
@@ -145,7 +145,7 @@ const RuntimeStatus: React.FC<RuntimeStatusProps> = ({
                 return {
                     isValid: false,
                     title: `${config.name} is not available`,
-                    description: `${config.name} version ${recommendedVersion} required to run this project.`,
+                    description: `${config.name} version ${recommendedVersion} is required to run this project.`,
                     showDownload: true,
                     showVersion: false,
                 };

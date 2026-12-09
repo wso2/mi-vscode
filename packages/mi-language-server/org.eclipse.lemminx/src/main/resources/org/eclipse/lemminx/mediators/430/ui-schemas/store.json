@@ -17,15 +17,23 @@
       }
     },
     {
-      "type": "attribute",
+      "type": "attributeGroup",
       "value": {
-        "name": "onStoreSequence",
-        "displayName": "On Store Sequence",
-        "inputType": "key",
-        "defaultValue": "",
-        "required": false,
-        "helpTip": "",
-        "keyType": "sequence"
+        "groupName": "Advanced",
+        "elements": [
+          {
+            "type": "attribute",
+            "value": {
+              "name": "onStoreSequence",
+              "displayName": "On Store Sequence",
+              "inputType": "key",
+              "defaultValue": "",
+              "required": false,
+              "helpTip": "",
+              "keyType": "sequence"
+            }
+          }
+        ]
       }
     },
     {

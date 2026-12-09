@@ -81,7 +81,9 @@ const PopupPanel = (props: { formState: PopupMachineStateValue, handleClose?: ()
 
     const fetchContext = () => {
         rpcClient.getPopupVisualizerState().then((machineSate: PopupVisualizerLocation) => {
-            const endpointPath = machineSate.documentUri ? [machineSate.documentUri.split(`artifacts${machineSate.pathSeparator}`)[0], 'artifacts', 'endpoints'].join(machineSate.pathSeparator) : "";
+            // When editing an existing endpoint, documentUri points to the endpoint file itself
+            const endpointPath = machineSate.customProps?.isEdit ? machineSate.documentUri
+                : machineSate.documentUri ? [machineSate.documentUri.split(`artifacts${machineSate.pathSeparator}`)[0], 'artifacts', 'endpoints'].join(machineSate.pathSeparator) : "";
             switch (machineSate?.view) {
                 case MACHINE_VIEW.EndPointForm:
                     setViewComponent(<EndpointWizard handlePopupClose={props.handleClose} isPopup={true} path={machineSate.documentUri} />);

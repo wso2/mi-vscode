@@ -551,18 +551,18 @@ export function Diagram(props: DiagramProps) {
                     {/* controls */}
                     <S.ControlsContainer>
                         <Button appearance="icon" onClick={() => zoom('in')} tooltip="Zoom In" sx={{ marginBottom: '3px' }}>
-                            <Codicon name='plus' iconSx={{ fontSize: '18px', width: '18px', height: '18px' }} />
+                            <Codicon name='zoom-in' iconSx={{ fontSize: '20px', width: '20px', height: '20px' }} />
                         </Button>
                         <Button appearance="icon" onClick={() => zoom('out')} tooltip="Zoom Out" sx={{ marginBottom: '3px' }}>
-                            <Codicon name='dash' iconSx={{ fontSize: '18px', width: '18px', height: '18px' }} />
+                            <Codicon name='zoom-out' iconSx={{ fontSize: '20px', width: '20px', height: '20px' }} />
                         </Button>
                         <Button appearance="icon" onClick={() => zoom('reset')} tooltip="Reset Zoom">
-                            <Codicon name='layout-centered' iconSx={{ fontSize: '18px', width: '18px', height: '18px' }} />
+                            <Codicon name='layout-centered' iconSx={{ fontSize: '20px', width: '20px', height: '20px' }} />
                         </Button>
                     </S.ControlsContainer>
                     <S.DownloadBtnContainer>
                         <Button appearance="icon" onClick={() => downloadDiagram()} tooltip="Download diagram as a image" sx={{ marginBottom: '3px' }}>
-                            <Codicon name='desktop-download' iconSx={{ fontSize: '18px', width: '18px', height: '18px' }} />
+                            <Codicon name='desktop-download' iconSx={{ fontSize: '20px', width: '20px', height: '20px' }} />
                         </Button>
                     </S.DownloadBtnContainer>
                     <S.NavigatorContainer expanded={expandedNavigator}>
@@ -572,7 +572,7 @@ export function Diagram(props: DiagramProps) {
                             centerNode={centerNode}
                             documentUri={props.documentUri} />}
                         <Button appearance="icon" onClick={() => expandNavigator()} tooltip="Navigator" sx={{ bottom: 0, marginTop: '3px' }}>
-                            <Codicon name='layers' iconSx={{ fontSize: '18px', width: '18px', height: '18px' }} sx={{ width: '18px', height: '18px' }} />
+                            <Codicon name='layers' iconSx={{ fontSize: '20px', width: '20px', height: '20px' }} sx={{ width: '18px', height: '18px' }} />
                         </Button>
                     </S.NavigatorContainer>
                     {isLoading && <OverlayLayerWidget />}

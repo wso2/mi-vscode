@@ -31,6 +31,7 @@ import { getMediatorIconsFromFont } from "../../../resources/icons/mediatorIcons
 import { getNodeDescription } from "../../../utils/node";
 import { Header, Description, Name, Content, OptionsMenu, Body } from "../BaseNodeModel";
 import { BreakpointMenu } from "../../BreakpointMenu/BreakpointMenu";
+import { MACHINE_VIEW, POPUP_EVENT_TYPE } from "@wso2/mi-core";
 
 namespace S {
     export type NodeStyleProp = {
@@ -88,6 +89,24 @@ namespace S {
         margin-bottom: -3px;
     `;
 
+    export const EndpointIcon = styled.div`
+        width: 100%;
+        height: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        line-height: 1;
+
+        & > div {
+            width: auto !important;
+            height: auto !important;
+            font-size: 18px !important;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+    `;
+
     export const EndpointContainer = styled.div`
         position: absolute;
         left: 252.5px;
@@ -120,6 +139,7 @@ export function CallNodeWidget(props: CallNodeWidgetProps) {
     const [isHovered, setIsHovered] = React.useState(false);
     const [isHoveredEndpoint, setIsHoveredEndpoint] = React.useState(false);
     const [isEndpointSelected, setIsEndpointSelected] = React.useState(false);
+    const isOpeningEndpointRef = React.useRef(false);
     const [isPopoverOpen, setIsPopoverOpen] = React.useState(false);
     const [popoverAnchorEl, setPopoverAnchorEl] = React.useState(null);
     const sidePanelContext = React.useContext(SidePanelContext);
@@ -177,14 +197,74 @@ export function CallNodeWidget(props: CallNodeWidgetProps) {
         });
     };
 
-    const handleOnClickEndpoint = (e: any) => {
-        if (node.endpoint) {
-            if (node.endpoint.key) {
-                setIsEndpointSelected(true);
-                node.onClicked(e, node, rpcClient, sidePanelContext, node.endpoint.type, node.endpoint);
-            } else {
+    const getEndpointFormView = (endpointType: string): MACHINE_VIEW | undefined => {
+        switch (endpointType) {
+            case 'HTTP_ENDPOINT': return MACHINE_VIEW.HttpEndpointForm;
+            case 'ADDRESS_ENDPOINT': return MACHINE_VIEW.AddressEndpointForm;
+            case 'WSDL_ENDPOINT': return MACHINE_VIEW.WsdlEndpointForm;
+            case 'DEFAULT_ENDPOINT': return MACHINE_VIEW.DefaultEndpointForm;
+            case 'LOAD_BALANCE_ENDPOINT': return MACHINE_VIEW.LoadBalanceEndPointForm;
+            case 'FAIL_OVER_ENDPOINT': return MACHINE_VIEW.FailoverEndPointForm;
+            case 'RECIPIENT_LIST_ENDPOINT': return MACHINE_VIEW.RecipientEndPointForm;
+            case 'TEMPLATE_ENDPOINT': return MACHINE_VIEW.TemplateEndPointForm;
+            default: return undefined;
+        }
+    }
+
+    // Opens the form of a named endpoint referenced by the call mediator. Returns false if it could not be resolved.
+    const openReferencedEndpointForm = async (endpointKey: string): Promise<boolean> => {
+        try {
+            const result = await rpcClient.getMiDiagramRpcClient().getAvailableResources({
+                documentIdentifier: node.documentUri,
+                resourceType: "endpoint"
+            });
+            const endpointPath = result?.resources?.find((resource) => resource.name === endpointKey)?.absolutePath;
+            if (!endpointPath) {
+                return false;
+            }
+
+            const syntaxTree = await rpcClient.getMiDiagramRpcClient().getSyntaxTree({ documentUri: endpointPath });
+            const view = getEndpointFormView(syntaxTree?.syntaxTree?.endpoint?.type);
+            if (!view) {
+                return false;
+            }
+
+            rpcClient.getMiVisualizerRpcClient().openView({
+                type: POPUP_EVENT_TYPE.OPEN_VIEW,
+                location: {
+                    documentUri: endpointPath,
+                    view,
+                    customProps: { type: 'endpoint', isEdit: true }
+                },
+                isPopup: true
+            });
+            return true;
+        } catch (error) {
+            console.error(`Failed to open endpoint "${endpointKey}"`, error);
+            return false;
+        }
+    }
+
+    const handleOnClickEndpoint = async (e: any) => {
+        e.stopPropagation();
+        const endpointKey = node.endpoint?.key;
+        if (!endpointKey || e.ctrlKey || e.metaKey) {
+            // Inline endpoints are edited through the call mediator form
+            node.onClicked(e, node, rpcClient, sidePanelContext);
+            return;
+        }
+        if (isOpeningEndpointRef.current) {
+            return;
+        }
+        isOpeningEndpointRef.current = true;
+        try {
+            setIsEndpointSelected(true);
+            const opened = await openReferencedEndpointForm(endpointKey);
+            if (!opened) {
                 node.onClicked(e, node, rpcClient, sidePanelContext);
             }
+        } finally {
+            isOpeningEndpointRef.current = false;
         }
     }
 
@@ -248,7 +328,7 @@ export function CallNodeWidget(props: CallNodeWidgetProps) {
             <S.CircleContainer
                 onMouseEnter={() => setIsHoveredEndpoint(true)}
                 onMouseLeave={() => setIsHoveredEndpoint(false)}
-                onClick={(e) => node.onClicked(e, node, rpcClient, sidePanelContext)}
+                onClick={handleOnClickEndpoint}
             >
                 <Tooltip content={endpointTooltip} position={'bottom'} >
                     <svg width="110" height="50" viewBox="0 0 103 40">
@@ -260,13 +340,11 @@ export function CallNodeWidget(props: CallNodeWidgetProps) {
                             stroke={endpointHasErrors ? Colors.ERROR : (isHoveredEndpoint || isEndpointSelected) ? Colors.SECONDARY : Colors.OUTLINE_VARIANT}
                             strokeWidth={2}
                         />
-                        {node.endpoint && <g transform="translate(80,20)">
-                            <foreignObject width="25" height="25" overflow="visible">
-                                <div style={{
-                                    transform: "translate(-50%, -50%)",
-                                }}>
+                        {node.endpoint && <g transform="translate(60,0)">
+                            <foreignObject width="40" height="40">
+                                <S.EndpointIcon>
                                     {getMediatorIconsFromFont(node.endpoint.type)}
-                                </div>
+                                </S.EndpointIcon>
                             </foreignObject>
                         </g>}
 
