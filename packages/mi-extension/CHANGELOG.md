@@ -2,6 +2,17 @@
 
 All notable changes to the "micro-integrator" extension will be documented in this file.   
 
+## [4.2.4] - 2026-12-11
+
+### Fixed   
+
+Fixed: Clicking on endpoint won't open the endpoint ([#1296](https://github.com/wso2/mi-vscode/issues/1296))        
+Fixed: Deprecated parameters exist in the API edit form ([#870](https://github.com/wso2/mi-vscode/issues/870))        
+Fixed: Drop Mediator Icon and Text Overlapping ([#1457](https://github.com/wso2/mi-vscode/issues/1457))        
+Fixed: Hide 'On Store Sequence' field from Add Store Mediator Form ([#1071](https://github.com/wso2/mi-vscode/issues/1071))        
+Fixed: Improve the descriptions in MI setup window ([#647](https://github.com/wso2/mi-vscode/issues/647))        
+Fixed: Zoom In/ Zoom out button confuse with mediator addition button ([#470](https://github.com/wso2/mi-vscode/issues/470))        
+
 ## [4.2.3] - 2026-11-15          
 
 ### Improvements      
@@ -12,26 +23,16 @@ All notable changes to the "micro-integrator" extension will be documented in th
 
 ### Fixed   
 
-Fixed: The Add Module frame shifted, when adding multiple modules
- ([#1644](https://github.com/wso2/mi-vscode/issues/1644))        
- Fixed: Improve the error message displayed when importing an event integration without the related sequence
- ([#1641](https://github.com/wso2/mi-vscode/issues/1641))        
- Fixed: Clicking "Open Graphical View" on an XML artifact shows an "Unknown error occurred" message
- ([#1554](https://github.com/wso2/mi-vscode/issues/1554))        
- Fixed: Upload truststore when deploying to remote server
- ([#1459](https://github.com/wso2/mi-vscode/issues/1459))        
- Fixed: Show a message when the remote CApp deployment is successful
- ([#1298](https://github.com/wso2/mi-vscode/issues/1298))        
- Fixed: Set the MI runtime based on the version selected at the project creation
- ([#1068](https://github.com/wso2/mi-vscode/issues/1068))        
- Fixed: Improve Message Processors to allow creating endpoints at the time of creation
- ([#819](https://github.com/wso2/mi-vscode/issues/819))       
-  Fixed: Referenced sequence is not mirrored in cache mediator
- ([#1642](https://github.com/wso2/mi-vscode/issues/1642))       
-   Fixed: MI Copilot defaults to deprecated Anthropic model
- ([#2276](https://github.com/wso2/product-integrator/issues/2276))       
-   Fixed: Copilot generates unit tests at an incorrect path
- ([#1541](https://github.com/wso2/product-integrator/issues/1541))        
+Fixed: The Add Module frame shifted, when adding multiple modules ([#1644](https://github.com/wso2/mi-vscode/issues/1644))        
+Fixed: Improve the error message displayed when importing an event integration without the related sequence ([#1641](https://github.com/wso2/mi-vscode/issues/1641))        
+Fixed: Clicking "Open Graphical View" on an XML artifact shows an "Unknown error occurred" message ([#1554](https://github.com/wso2/mi-vscode/issues/1554))        
+Fixed: Upload truststore when deploying to remote server ([#1459](https://github.com/wso2/mi-vscode/issues/1459))        
+Fixed: Show a message when the remote CApp deployment is successful ([#1298](https://github.com/wso2/mi-vscode/issues/1298))        
+Fixed: Set the MI runtime based on the version selected at the project creation ([#1068](https://github.com/wso2/mi-vscode/issues/1068))        
+Fixed: Improve Message Processors to allow creating endpoints at the time of creation ([#819](https://github.com/wso2/mi-vscode/issues/819))       
+Fixed: Referenced sequence is not mirrored in cache mediator ([#1642](https://github.com/wso2/mi-vscode/issues/1642))       
+Fixed: MI Copilot defaults to deprecated Anthropic model ([#2276](https://github.com/wso2/product-integrator/issues/2276))       
+Fixed: Copilot generates unit tests at an incorrect path ([#1541](https://github.com/wso2/product-integrator/issues/1541))        
 
 ## [4.2.1] - 2026-11-05          
 
