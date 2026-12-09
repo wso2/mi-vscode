@@ -22,8 +22,8 @@ import styled from "@emotion/styled";
 import { Colors } from "../../resources/constants";
 import { DiagramEngine } from "@projectstorm/react-diagrams-core";
 import { FitScreenIcon } from "../../resources/icons/FitScreenIcon";
-import { PlusIcon } from "../../resources/icons/nodes/PlusIcon";
-import { MinusIcon } from "../../resources/icons/MinusIcon";
+import { ZoomInIcon } from "../../resources/icons/ZoomInIcon";
+import { ZoomOutIcon } from "../../resources/icons/ZoomOutIcon";
 import { centerDiagram } from "../../utils/diagram";
 
 export namespace ControlsStyles {
@@ -114,10 +114,10 @@ export function Controls(props: ControlsProps) {
             </ControlsStyles.Button>
             <ControlsStyles.GroupContainer>
                 <ControlsStyles.Button onClick={() => onZoom(true)}>
-                    <PlusIcon />
+                    <ZoomInIcon />
                 </ControlsStyles.Button>
                 <ControlsStyles.Button onClick={() => onZoom(false)}>
-                    <MinusIcon />
+                    <ZoomOutIcon />
                 </ControlsStyles.Button>
             </ControlsStyles.GroupContainer>
         </ControlsStyles.Container>

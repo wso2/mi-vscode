@@ -155,15 +155,15 @@ export class Welcome {
             // Wait for both Java and MI to be downloaded
             try {
                 console.log('Waiting for Java and WSO2 Integrator: MI to be setup');
-                await container.locator('div:has-text("Java is setup")').first().waitFor({ timeout: 100000 });
+                await container.locator('div:has-text("Java is configured")').first().waitFor({ timeout: 100000 });
                 console.log('Java setup done');
-                await container.locator('div:has-text("WSO2 Integrator: MI is setup")').first().waitFor({ timeout: 100000 });
+                await container.locator('div:has-text("WSO2 Integrator: MI is configured")').first().waitFor({ timeout: 100000 });
                 console.log('WSO2 Integrator: MI setup done');
             } catch (error) {
                 console.log('No Java and MI setup messages, assuming both are setup');
             }
         } else {
-            const javaErrorMessage = container.locator('div:has-text("Java is not properly setup")');
+            const javaErrorMessage = container.locator('div:has-text("Java is not configured correctly")');
             await javaErrorMessage.waitFor({ timeout: 8000 }).catch(() => { });
             if (await javaErrorMessage.count() > 0) {
                 console.log('Java is not setup');
@@ -171,7 +171,7 @@ export class Welcome {
                 await downloadJava.click();
 
                 // Wait for Java to be downloaded
-                await container.locator('div:has-text("Java is setup")').first().waitFor({ timeout: 180000 });
+                await container.locator('div:has-text("Java is configured")').first().waitFor({ timeout: 180000 });
                 console.log('Java setup done');
             }
             const microIntegratorErrorMessage = container.locator('div:has-text("WSO2 Integrator: MI is not available")');
@@ -188,7 +188,7 @@ export class Welcome {
                 await downloadMI.click();
 
                 // Wait for MI to be downloaded
-                await container.locator('div:has-text("WSO2 Integrator: MI is setup")').first().waitFor({ timeout: 180000 });
+                await container.locator('div:has-text("WSO2 Integrator: MI is configured")').first().waitFor({ timeout: 180000 });
                 console.log('WSO2 Integrator: MI setup done');
             }
         }

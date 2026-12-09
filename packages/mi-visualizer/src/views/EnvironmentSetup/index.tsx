@@ -214,7 +214,7 @@ export const EnvironmentSetup = () => {
         const miStatus = miPathDetails?.status;
         const miandJavaUnavailable = javaStatus === "not-valid" && miStatus === "not-valid";
         if (isJavaDownloading) {
-            return <DownloadComponent title="Java" description="Fetching the Java runtime required to run MI." progress={javaProgress} />;
+            return <DownloadComponent title="Java" description="Downloading the Java runtime required to run MI." progress={javaProgress} />;
         }
         return <RuntimeStatus
             type="JAVA"
@@ -231,7 +231,7 @@ export const EnvironmentSetup = () => {
         const miStatus = miPathDetails?.status;
         const miandJavaUnavailable = javaStatus === "not-valid" && miStatus === "not-valid";
         if (isMIDownloading) {
-            return <DownloadComponent title="WSO2 Integrator: MI" description="Fetching the MI runtime required to run MI." progress={miProgress} />;
+            return <DownloadComponent title="WSO2 Integrator: MI" description="Downloading the MI runtime required to proceed." progress={miProgress} />;
         }
         if (miStatus === "not-valid" && miPathDetails?.version === "4.4.0") {
             return (
@@ -285,7 +285,7 @@ export const EnvironmentSetup = () => {
             return <ButtonWithDescription
                 onClick={refreshProject}
                 buttonText="Continue"
-                description="Project is properly setup. Click continue to open the project."
+                description="The project is configured. Click Continue to open the project."
             />
         }
         if (miStatus === "mismatch") {
@@ -310,7 +310,7 @@ export const EnvironmentSetup = () => {
             return <ButtonWithDescription buttonDisabled={isJavaDownloading || isMIDownloading}
                 onClick={handleDownload}
                 buttonText="Download Java & MI"
-                description="Download and setup the Java and WSO2 Integrator: MI runtime."
+                description="Download and set up the Java and WSO2 Integrator: MI runtimes."
             />
         }
 
@@ -334,7 +334,7 @@ export const EnvironmentSetup = () => {
                 location: {},
             });
         } else {
-            setError("Java or MI paths are not set properly.");
+            setError("Java or MI paths are not configured correctly.");
         }
     }
 
@@ -343,11 +343,11 @@ export const EnvironmentSetup = () => {
         let miStatus = miPathDetails?.status;
 
         if (javaStatus === "valid" && miStatus === "valid") {
-            return `WSO2 Integrator: MI ${recommendedVersions.miVersion} project is setup.`;
+            return `WSO2 Integrator: MI ${recommendedVersions.miVersion} project is configured.`;
         } else if (javaStatus !== "not-valid" && miStatus !== "not-valid") {
-            return `WSO2 Integrator: MI ${recommendedVersions.miVersion} project in not properly setup.`;
+            return `WSO2 Integrator: MI ${recommendedVersions.miVersion} project is not configured correctly.`;
         } else {
-            return `WSO2 Integrator: MI ${recommendedVersions.miVersion} is not setup.`;
+            return `WSO2 Integrator: MI ${recommendedVersions.miVersion} has not been configured.`;
         }
     }
 
@@ -378,7 +378,7 @@ export const EnvironmentSetup = () => {
                         {renderJava()}
                         {renderMI()}
                         {(javaPathDetails.status !== "valid" || miPathDetails.status !== "valid") &&
-                            <FormGroup title="Advanced Options" isCollapsed={isDownloadableMIVersion}>
+                            <FormGroup title="Configure Manually" isCollapsed={isDownloadableMIVersion}>
                                 <React.Fragment>
                                     {javaPathDetails?.status !== "valid" &&
                                         <>
@@ -401,9 +401,9 @@ export const EnvironmentSetup = () => {
                                         <>
                                             <Row>
                                                 <StepDescription>
-                                                    WSO2 Integrator: MI runtime {recommendedVersions.miVersion} is required. Select MI path if you have already installed.
+                                                    WSO2 Integrator: MI runtime {recommendedVersions.miVersion} is required. Select the MI path if you have already installed it.
                                                     <br />
-                                                    <strong>Note:</strong> All the artifacts in the server will be cleaned in this selected runtime.
+                                                    <strong>Note:</strong> All artifacts on the server will be cleared in the selected runtime.
                                                 </StepDescription>
                                             </Row>
                                             <Row>

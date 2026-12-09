@@ -104,7 +104,7 @@ const stateMachinePopup = createMachine<PopupMachineContext>({
                         onDone: {
                             target: 'active',
                             actions: assign({
-                                documentUri: (context, event) => event.data.documentUri,
+                                documentUri: (context, event) => context.customProps?.isEdit ? context.documentUri : event.data.documentUri,
                             })
                         }
                     }
