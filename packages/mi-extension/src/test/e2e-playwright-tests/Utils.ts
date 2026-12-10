@@ -45,11 +45,20 @@ export let page: ExtendedPage;
  * happens to be selected instead of the intended command.
  */
 export async function executePaletteCommandSafely(playwrightPage: Page, command: string) {
+    await playwrightPage.bringToFront();
     await playwrightPage.keyboard.press(process.platform === 'darwin' ? 'Meta+Shift+p' : 'Control+Shift+p');
     const input = playwrightPage.locator('.quick-input-widget input[type="text"]:visible');
     await input.waitFor({ state: 'visible', timeout: 10000 });
     await input.pressSequentially(command);
     await playwrightPage.keyboard.press('Enter');
+}
+
+export async function closeAllEditorTabs(playwrightPage: Page) {
+    const closeButtons = playwrightPage.locator('.tabs-container .tab .tab-actions .action-label.codicon-close');
+    for (let i = 0; i < 20 && await closeButtons.count() > 0; i++) {
+        await closeButtons.first().click({ force: true });
+        await playwrightPage.waitForTimeout(300);
+    }
 }
 
 async function initVSCode(groupName?: string, title?: string, attempt: number = 1) {
