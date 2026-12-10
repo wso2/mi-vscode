@@ -21,7 +21,7 @@ import { Welcome } from "./../components/Welcome";
 import { API } from "./../components/ArtifactTest/APITests";
 import { ProjectExplorer } from "./../components/ProjectExplorer";
 import { Overview } from "./../components/Overview";
-import { createProject, page, waitUntilPomContains, initTest, executePaletteCommandSafely } from '../Utils';
+import { createProject, page, waitUntilPomContains, initTest, executePaletteCommandSafely, closeAllEditorTabs } from '../Utils';
 import path from "path";
 import fs from 'fs';
 const dataFolder = path.join( __dirname, '..', 'data');
@@ -63,8 +63,15 @@ export default function createTests() {
 
             await test.step("Open Existing Project Tests", async () => {
                 console.log('Starting to open an existing project');
+                await closeAllEditorTabs(page.page);
                 await executePaletteCommandSafely(page.page, "MI: Open Project");
-                const fileInput = await page.page?.waitForSelector('.quick-input-header');
+                let fileInput = await page.page.waitForSelector('.quick-input-header', { timeout: 15000 }).catch(() => null);
+                if (!fileInput) {
+                    console.log('File picker did not open, retrying "MI: Open Project"');
+                    await closeAllEditorTabs(page.page);
+                    await executePaletteCommandSafely(page.page, "MI: Open Project");
+                    fileInput = await page.page.waitForSelector('.quick-input-header');
+                }
                 const textInput = await fileInput?.waitForSelector('input[type="text"]');
                 console.log('Filling in the project path');
                 await textInput?.fill(path.join(newProjectPath, 'newProject'));
@@ -87,7 +94,22 @@ export default function createTests() {
 
             await test.step("Create New Project with Advanced Config Tests", async () => {
                 console.log('Starting to create a new project with advanced configuration');
+                const workspaceClosed = () => page.page.waitForFunction(
+                    () => !document.title.includes('HelloWorldService') && !document.title.includes('newProject'),
+                    undefined,
+                    { timeout: 20000 }
+                ).then(() => true).catch(() => false);
+                await closeAllEditorTabs(page.page);
                 await executePaletteCommandSafely(page.page, 'Workspaces: Close Workspace');
+                if (!await workspaceClosed()) {
+                    console.log('Workspace did not close, retrying "Workspaces: Close Workspace"');
+                    await closeAllEditorTabs(page.page);
+                    await executePaletteCommandSafely(page.page, 'Workspaces: Close Workspace');
+                    if (!await workspaceClosed()) {
+                        throw new Error(`Workspace did not close (window title: "${await page.page.title()}")`);
+                    }
+                }
+                await page.page.waitForLoadState();
                 console.log("Closed Workspace");
                 await createProject(page, 'newProjectWithAdConfig', '4.4.0', true);
                 console.log("Project Created");
