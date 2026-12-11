@@ -27,7 +27,7 @@ import * as yup from "yup";
 import { getTestCaseXML } from "../../../utils/template-engine/mustache-templates/TestSuite";
 import { ParameterManager } from "@wso2/mi-diagram";
 import { compareVersions } from "@wso2/mi-diagram/lib/utils/commons";
-import { RUNTIME_VERSION_450 } from "../../../constants";
+import { RUNTIME_VERSION_410, RUNTIME_VERSION_450, RUNTIME_VERSION_460 } from "../../../constants";
 import { getProjectRuntimeVersion } from "../../AIPanel/utils";
 import { AuthenticationDialog, useAuthentication } from "../../../components/AuthenticationDialog";
 
@@ -81,6 +81,11 @@ const getVariableValue = (variable: any) =>
 const withVariableDisplayValues = (variables: any[]) =>
     variables.map((variable) => ({ ...variable, variableDisplayValue: getVariableValue(variable) }));
 
+// Property types are supported only in MI 4.1.0 and 4.6.0 onwards
+const isPropertyTypeSupportedRuntime = (runtimeVersion: string) =>
+    compareVersions(runtimeVersion, RUNTIME_VERSION_410) === 0 ||
+    compareVersions(runtimeVersion, RUNTIME_VERSION_460) >= 0;
+
 const cardStyle = {
     display: "block",
     margin: "15px 0",
@@ -96,6 +101,7 @@ export function TestCaseForm(props: TestCaseFormProps) {
     const [inputProperties, setInputProperties] = useState<any[]>([]);
     const [inputVariables, setInputVariables] = useState<any[]>([]);
     const [isVariablesSupported, setIsVariablesSupported] = useState(false);
+    const [isPropertyTypeSupported, setIsPropertyTypeSupported] = useState(false);
     const [assertions, setAssertions] = useState<any[]>([]);
     const [showAIDialog, setShowAIDialog] = useState(false);
     const [aiPrompt, setAiPrompt] = useState("");
@@ -136,6 +142,18 @@ export function TestCaseForm(props: TestCaseFormProps) {
                     helpTip: "",
                 },
             },
+            ...(isPropertyTypeSupported ? [{
+                type: "attribute",
+                value: {
+                    name: "propertyType",
+                    displayName: "Property Type",
+                    inputType: "combo",
+                    required: true,
+                    comboValues: ["STRING", "INTEGER", "BOOLEAN", "DOUBLE", "FLOAT", "LONG", "SHORT", "OM", "JSON"],
+                    defaultValue: "STRING",
+                    helpTip: "",
+                },
+            }] : []),
             {
                 type: "attribute",
                 value: {
@@ -339,6 +357,7 @@ export function TestCaseForm(props: TestCaseFormProps) {
                 const useStringOrExpression = runtimeVersion && compareVersions(runtimeVersion, "4.4.0") >= 0;
                 setAssertionsFormData(createAssertionsFormData(useStringOrExpression, props.testSuiteType));
                 setIsVariablesSupported(!!runtimeVersion && compareVersions(runtimeVersion, RUNTIME_VERSION_450) >= 0);
+                setIsPropertyTypeSupported(!!runtimeVersion && isPropertyTypeSupportedRuntime(runtimeVersion));
             } catch (error) {
                 console.error('Error getting runtime version:', error);
                 // Fallback to default configuration (stringOrExpression)
@@ -372,7 +391,8 @@ export function TestCaseForm(props: TestCaseFormProps) {
                     testCase.input.properties.map((prop: string[]) => ({
                         propertyName: prop[0],
                         propertyScope: prop[1] || "default",
-                        propertyValue: prop[2]
+                        propertyValue: prop[2],
+                        propertyType: prop[3] || "STRING"
                     })) : [];
 
                 // Convert variables to new format
@@ -466,7 +486,8 @@ export function TestCaseForm(props: TestCaseFormProps) {
         values.input.properties = inputProperties.map(prop => [
             prop.propertyName,
             prop.propertyScope,
-            prop.propertyValue
+            prop.propertyValue,
+            isPropertyTypeSupported ? prop.propertyType : undefined
         ]);
 
         // Convert variables back to array format
