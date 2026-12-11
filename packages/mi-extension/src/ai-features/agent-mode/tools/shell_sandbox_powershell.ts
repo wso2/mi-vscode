@@ -20,6 +20,13 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { parsePowerShellAst, PowerShellAstCommand, PowerShellAstResult } from './shell_sandbox_powershell_ast';
+import {
+    analyzeCommandExecutionPolicy,
+    analyzeGitInvocation,
+    buildGitSuggestedPrefixRule,
+    GitInvocationAnalysis,
+    GitInvocationContext,
+} from './shell_sandbox_exec_policy';
 import { hasBlockedBinaryExtension } from './types';
 
 interface ShellSegmentAnalysisLike {
@@ -30,6 +37,8 @@ interface ShellSegmentAnalysisLike {
     reasons: string[];
     isDestructive: boolean;
     blocked: boolean;
+    executesArbitraryCode?: boolean;
+    hasUnverifiedOptions?: boolean;
 }
 
 interface ShellCommandAnalysisLike {
@@ -38,6 +47,8 @@ interface ShellCommandAnalysisLike {
     reasons: string[];
     suggestedPrefixRule: string[];
     isDestructive: boolean;
+    executesArbitraryCode?: boolean;
+    hasUnverifiedOptions?: boolean;
     isComplexSyntax: boolean;
     runInBackground: boolean;
     segments: ShellSegmentAnalysisLike[];
@@ -76,15 +87,6 @@ const POWERSHELL_SAFE_READ_COMMANDS = new Set([
     'test-path',
     'type',
     'whoami',
-]);
-
-const POWERSHELL_SAFE_READ_GIT_SUBCOMMANDS = new Set([
-    'status',
-    'rev-parse',
-    'log',
-    'show',
-    'diff',
-    'ls-files',
 ]);
 
 const POWERSHELL_NETWORK_COMMANDS = new Set([
@@ -475,74 +477,56 @@ function normalizePowerShellCommandName(commandName: string): string {
     return normalizeToken(normalizedName);
 }
 
-function getGitSubcommand(commandNode: PowerShellAstCommand): { subcommand: string; remainingArgs: string[] } | null {
-    const args = commandNode.positionalArguments
-        .map((argument) => normalizeToken(stripWrappingQuotes(argument)))
-        .filter((argument) => argument.length > 0);
-
-    if (args.length === 0) {
-        return null;
+/** Argument texts in source order; falls back to parameters-first (stricter for git). */
+function getCommandArgumentTexts(commandNode: PowerShellAstCommand): string[] {
+    if (Array.isArray(commandNode.elementTexts)) {
+        return commandNode.elementTexts;
     }
-
-    const globalFlagsWithValues = new Set([
-        '-c',
-        '-C',
-        '--config-env',
-        '--exec-path',
-        '--git-dir',
-        '--namespace',
-        '--super-prefix',
-        '--work-tree',
-    ]);
-
-    for (let index = 0; index < args.length; index += 1) {
-        const current = args[index];
-        if (current === '--') {
-            break;
-        }
-
-        if (current.startsWith('-')) {
-            if (globalFlagsWithValues.has(current)) {
-                index += 1;
-            }
-            continue;
-        }
-
-        return {
-            subcommand: current,
-            remainingArgs: args.slice(index + 1),
-        };
-    }
-
-    return null;
+    return [
+        ...commandNode.parameters.map((parameter) => parameter.text || `-${parameter.name}`),
+        ...commandNode.arguments,
+    ];
 }
 
-function isReadOnlyGitCommand(commandNode: PowerShellAstCommand): boolean {
-    const gitSubcommand = getGitSubcommand(commandNode);
-    if (!gitSubcommand) {
-        return false;
-    }
-
-    if (POWERSHELL_SAFE_READ_GIT_SUBCOMMANDS.has(gitSubcommand.subcommand)) {
-        return true;
-    }
-
-    if (gitSubcommand.subcommand === 'branch') {
-        return gitSubcommand.remainingArgs.some((arg) => arg === '-r' || arg === '--remotes');
-    }
-
-    if (gitSubcommand.subcommand === 'remote') {
-        return gitSubcommand.remainingArgs.some((arg) => arg === '-v' || arg === '--verbose');
-    }
-
-    if (gitSubcommand.subcommand === 'tag') {
-        return gitSubcommand.remainingArgs.some((arg) => arg === '-l' || arg === '--list');
-    }
-
-    return false;
+/** Command name for the shared execution policy (`git.exe` -> `git`). */
+function getPolicyCommandName(commandNode: PowerShellAstCommand): string {
+    return normalizePowerShellCommandName(commandNode.name).replace(/\.exe$/, '');
 }
 
-function getUnsupportedReadCommand(commandNode: PowerShellAstCommand): string | null {
+const POWERSHELL_LOCATION_CHANGE_COMMANDS = new Set([
+    'cd',
+    'chdir',
+    'pop-location',
+    'popd',
+    'push-location',
+    'pushd',
+    'set-location',
+    'sl',
+]);
+
+/** After a location change git may run in a repository outside the project. */
+function buildGitContextForNode(commandNodes: PowerShellAstCommand[], commandNode: PowerShellAstCommand): GitInvocationContext {
+    const index = commandNodes.indexOf(commandNode);
+    const locationChangedBefore = commandNodes
+        .slice(0, index < 0 ? commandNodes.length : index)
+        .some((node) => POWERSHELL_LOCATION_CHANGE_COMMANDS.has(normalizePowerShellCommandName(node.name)));
+    return { workingDirectoryInsideProject: !locationChangedBefore };
+}
+
+function analyzeGitCommandNode(
+    commandNode: PowerShellAstCommand,
+    commandNodes: PowerShellAstCommand[] = [commandNode]
+): GitInvocationAnalysis {
+    return analyzeGitInvocation(
+        ['git', ...getCommandArgumentTexts(commandNode)],
+        buildGitContextForNode(commandNodes, commandNode)
+    );
+}
+
+function getUnsupportedReadCommand(
+    commandNode: PowerShellAstCommand,
+    commandNodes: PowerShellAstCommand[] = [commandNode]
+): string | null {
     const commandName = normalizePowerShellCommandName(commandNode.name);
     if (!commandName) {
         return null;
@@ -552,12 +536,12 @@ function getUnsupportedReadCommand(commandNode: PowerShellAstCommand): string | 
         return POWERSHELL_SAFE_READ_COMMANDS.has(commandName) ? null : commandName;
     }
 
-    if (isReadOnlyGitCommand(commandNode)) {
+    const gitAnalysis = analyzeGitCommandNode(commandNode, commandNodes);
+    if (gitAnalysis.isReadOnly) {
         return null;
     }
 
-    const gitSubcommand = getGitSubcommand(commandNode);
-    return gitSubcommand ? `git ${gitSubcommand.subcommand}` : 'git';
+    return gitAnalysis.subcommand ? `git ${gitAnalysis.subcommand}` : 'git';
 }
 
 function buildPowerShellSuggestedPrefixRule(commands: PowerShellAstCommand[]): string[] {
@@ -565,7 +549,17 @@ function buildPowerShellSuggestedPrefixRule(commands: PowerShellAstCommand[]): s
         return [];
     }
     const firstCommandName = normalizePowerShellCommandName(commands[0].name);
+    if (firstCommandName === 'git') {
+        // A bare `git` rule would cover every git command, including -c/alias forms.
+        return buildGitSuggestedPrefixRule(analyzeGitCommandNode(commands[0]));
+    }
     return firstCommandName.length > 0 ? [firstCommandName] : [];
+}
+
+/** `$env:X = ...` or SetEnvironmentVariable, which can make a later command run code. */
+function detectEnvironmentAssignment(command: string): boolean {
+    return /\$\{?env:[^}\s=]+\}?\s*[+]?=(?!=)/i.test(command)
+        || /SetEnvironmentVariable/i.test(command);
 }
 
 function extractPathTokens(commandNodes: PowerShellAstCommand[], redirectionTargets: string[]): {
@@ -661,7 +655,15 @@ function buildSensitivePaths(resolvedPathInfos: ResolvedPathInfo[]): string[] {
     return dedupe(sensitivePaths);
 }
 
-function createSegment(command: string, commandNames: string[], reasons: string[], blocked: boolean, isDestructive: boolean): ShellSegmentAnalysisLike {
+function createSegment(
+    command: string,
+    commandNames: string[],
+    reasons: string[],
+    blocked: boolean,
+    isDestructive: boolean,
+    executesArbitraryCode = false,
+    hasUnverifiedOptions = false
+): ShellSegmentAnalysisLike {
     return {
         raw: command,
         command: commandNames[0] || '',
@@ -670,6 +672,8 @@ function createSegment(command: string, commandNames: string[], reasons: string[
         reasons: dedupe(reasons),
         isDestructive,
         blocked,
+        executesArbitraryCode,
+        hasUnverifiedOptions,
     };
 }
 
@@ -825,11 +829,40 @@ export function analyzePowerShellCommand(
         reasons.push(`Network access detected via ${reasonDetail}; explicit approval is required.`);
     }
 
+    const commandExecutionPolicies = parseResult.commands.map((commandNode) => {
+        const policyCommandName = getPolicyCommandName(commandNode);
+        return analyzeCommandExecutionPolicy(
+            policyCommandName,
+            [policyCommandName, ...getCommandArgumentTexts(commandNode)],
+            buildGitContextForNode(parseResult.commands, commandNode)
+        );
+    });
+    const environmentAssignmentDetected = detectEnvironmentAssignment(trimmedCommand);
+    const executesArbitraryCode = environmentAssignmentDetected
+        || commandExecutionPolicies.some((policy) => policy.executesCode);
+    const hasUnverifiedOptions = !executesArbitraryCode
+        && commandExecutionPolicies.some((policy) => policy.hasUnverifiedOptions === true);
+    if (environmentAssignmentDetected) {
+        reasons.push(
+            'Environment variable assignments ($env:..., SetEnvironmentVariable) can make a following command '
+            + 'execute arbitrary programs and require approval.'
+        );
+    }
+    for (const policy of commandExecutionPolicies) {
+        reasons.push(...policy.reasons);
+    }
+    const mutationFromCommandOptions = commandExecutionPolicies.some((policy) =>
+        policy.writePaths.some((writePath) => {
+            const normalizedWritePath = normalizeToken(stripWrappingQuotes(writePath));
+            return !['nul', '$null', '/dev/null'].includes(normalizedWritePath);
+        })
+    );
+
     const mutationFromCommands = commandNames.some((commandName) =>
         POWERSHELL_MUTATION_COMMANDS.has(commandName) || commandName.startsWith('export-')
     );
     const mutationFromRedirection = parseResult.redirections.length > 0;
-    const isMutation = mutationFromCommands || mutationFromRedirection;
+    const isMutation = mutationFromCommands || mutationFromRedirection || mutationFromCommandOptions;
     const isDestructive = commandNames.some((commandName) => POWERSHELL_DESTRUCTIVE_COMMANDS.has(commandName));
 
     const redirectionTargets = parseResult.redirections
@@ -941,7 +974,7 @@ export function analyzePowerShellCommand(
             reasons.push('Unable to classify PowerShell command intent; explicit approval is required.');
         } else {
             const unsupportedReadCommands = parseResult.commands
-                .map((commandNode) => getUnsupportedReadCommand(commandNode))
+                .map((commandNode) => getUnsupportedReadCommand(commandNode, parseResult.commands))
                 .filter((commandName): commandName is string => commandName !== null);
             if (unsupportedReadCommands.length > 0) {
                 reasons.push(
@@ -951,11 +984,21 @@ export function analyzePowerShellCommand(
         }
     }
 
-    const suggestedPrefixRule = buildPowerShellSuggestedPrefixRule(parseResult.commands);
+    const suggestedPrefixRule = executesArbitraryCode || hasUnverifiedOptions
+        ? []
+        : buildPowerShellSuggestedPrefixRule(parseResult.commands);
 
     const finalReasons = dedupe(reasons);
     const segmentTokens = buildSegmentTokens(parseResult.commands);
-    const segment = createSegment(trimmedCommand, segmentTokens, finalReasons, blocked, isDestructive);
+    const segment = createSegment(
+        trimmedCommand,
+        segmentTokens,
+        finalReasons,
+        blocked,
+        isDestructive,
+        executesArbitraryCode,
+        hasUnverifiedOptions
+    );
 
     return {
         requiresApproval: finalReasons.length > 0 || blocked,
@@ -963,6 +1006,8 @@ export function analyzePowerShellCommand(
         reasons: finalReasons,
         suggestedPrefixRule,
         isDestructive,
+        executesArbitraryCode,
+        hasUnverifiedOptions,
         isComplexSyntax: false,
         runInBackground,
         segments: [segment],
