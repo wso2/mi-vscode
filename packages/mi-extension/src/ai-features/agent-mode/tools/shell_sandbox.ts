@@ -20,11 +20,24 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { analyzePowerShellCommand } from './shell_sandbox_powershell';
+import {
+    analyzeCommandExecutionPolicy,
+    analyzeGitInvocation,
+    buildGitSuggestedPrefixRule,
+    GitInvocationContext,
+    INLINE_ENVIRONMENT_ASSIGNMENT_REASON,
+    isGitDestructiveInvocation,
+    isGitMutationInvocation,
+} from './shell_sandbox_exec_policy';
+import { checkReadOnlyCommandOptions, isInertEnvironmentAssignment } from './shell_sandbox_read_only_options';
 import { hasBlockedBinaryExtension } from './types';
 
 /**
  * Shell sandbox policy summary:
  * - Allows read-only commands, network calls, and background execution by default.
+ * - Read-only commands run without approval only with allowlisted options.
+ * - Commands that can run arbitrary programs always require approval (no session rules).
+ * - git runs without approval only in a repository inside the project.
  * - Requires approval for potentially mutating commands that are allowed to run, except /tmp-only writes.
  * - Hard-blocks interactive/elevated commands (e.g., sudo, shells, editors).
  * - Hard-blocks access to sensitive secret paths (for example ~/.ssh, ~/.aws, shell rc files, and .env files).
@@ -43,6 +56,10 @@ export interface ShellSegmentAnalysis {
     reasons: string[];
     isDestructive: boolean;
     blocked: boolean;
+    /** Can run arbitrary programs; never covered by session rules. */
+    executesArbitraryCode?: boolean;
+    /** Uses an option outside the command's allowlist; never covered by session rules. */
+    hasUnverifiedOptions?: boolean;
 }
 
 export interface ShellCommandAnalysis {
@@ -51,6 +68,10 @@ export interface ShellCommandAnalysis {
     reasons: string[];
     suggestedPrefixRule: string[];
     isDestructive: boolean;
+    /** Can run arbitrary programs; never covered by session rules. */
+    executesArbitraryCode?: boolean;
+    /** Uses an option outside the command's allowlist; never covered by session rules. */
+    hasUnverifiedOptions?: boolean;
     isComplexSyntax: boolean;
     runInBackground: boolean;
     segments: ShellSegmentAnalysis[];
@@ -109,7 +130,7 @@ const SAFE_READ_COMMANDS = new Set([
     'dirname',
     'du',
     'echo',
-    'git',
+    // git: see analyzeGitInvocation.
     'grep',
     'head',
     'id',
@@ -131,11 +152,35 @@ const SAFE_READ_COMMANDS = new Set([
     'whoami',
 ]);
 
+/** Commands that run another command; never covered by session rules. */
 const WRAPPER_COMMANDS_REQUIRING_APPROVAL = new Set([
+    '.',
+    'builtin',
+    'chroot',
     'command',
     'env',
+    'eval',
+    'exec',
+    'flock',
+    'ionice',
+    'nice',
+    'nohup',
+    'parallel',
+    'script',
+    'setsid',
+    'source',
+    'stdbuf',
+    'time',
+    'timeout',
+    'unbuffer',
     'xargs',
 ]);
+
+/** Builtins that set variables for the rest of the command line. */
+const VARIABLE_DECLARATION_COMMANDS = new Set(['declare', 'export', 'local', 'readonly', 'typeset']);
+
+/** find actions that run a program for every match. */
+const FIND_EXEC_ACTIONS = new Set(['-exec', '-execdir', '-ok', '-okdir']);
 
 const NETWORK_COMMANDS = new Set([
     'curl',
@@ -860,12 +905,22 @@ function extractTeeWritePaths(tokens: string[]): string[] {
     return dedupe(writePaths);
 }
 
-function extractMutationWritePathTokens(command: string, tokens: string[], rawSegment: string): string[] {
+/** Write targets of these come from analyzeCommandExecutionPolicy, not positional arguments. */
+const OPTION_POLICY_WRITE_COMMANDS = new Set(['curl', 'sort', 'tree', 'uniq', 'wget']);
+
+function extractMutationWritePathTokens(
+    command: string,
+    tokens: string[],
+    rawSegment: string,
+    policyWritePaths: string[] = []
+): string[] {
     const writePaths: string[] = [];
     writePaths.push(...extractOutputRedirectionPaths(rawSegment));
     writePaths.push(...extractTeeWritePaths(tokens));
+    writePaths.push(...policyWritePaths);
 
-    if (['cp', 'copy-item', 'mv', 'move-item', 'rename-item', 'ln'].includes(command)) {
+    if (OPTION_POLICY_WRITE_COMMANDS.has(command)) {
+    } else if (['cp', 'copy-item', 'mv', 'move-item', 'rename-item', 'ln'].includes(command)) {
         const targetDirectory = extractOptionValues(tokens, ['-t', '--target-directory']);
         if (targetDirectory.length > 0) {
             writePaths.push(targetDirectory[targetDirectory.length - 1]);
@@ -964,10 +1019,16 @@ function extractMutationWritePathTokens(command: string, tokens: string[], rawSe
     );
 }
 
-function extractSegmentPathTokens(command: string, tokens: string[], rawSegment: string, isMutation: boolean): string[] {
+function extractSegmentPathTokens(
+    command: string,
+    tokens: string[],
+    rawSegment: string,
+    isMutation: boolean,
+    policyWritePaths: string[] = []
+): string[] {
     const pathTokens: string[] = [];
     if (isMutation) {
-        pathTokens.push(...extractMutationWritePathTokens(command, tokens, rawSegment));
+        pathTokens.push(...extractMutationWritePathTokens(command, tokens, rawSegment, policyWritePaths));
     }
 
     const optionPathValues = extractPathOptions(tokens);
@@ -1066,42 +1127,11 @@ function hasOutputRedirection(segment: string): boolean {
     return extractOutputRedirectionPaths(segment).length > 0;
 }
 
-function isGitMutation(tokens: string[]): boolean {
-    if (tokens.length < 2 || normalizeCommandToken(tokens[0]) !== 'git') {
-        return false;
-    }
-
-    const gitAction = normalizeToken(tokens[1]);
-    return [
-        'add',
-        'apply',
-        'am',
-        'checkout',
-        'cherry-pick',
-        'clean',
-        'clone',
-        'commit',
-        'fetch',
-        'init',
-        'merge',
-        'pull',
-        'push',
-        'rebase',
-        'reset',
-        'restore',
-        'revert',
-        'stash',
-        'switch',
-    ].includes(gitAction);
-}
-
 function isGitDestructive(tokens: string[]): boolean {
     if (tokens.length < 2 || normalizeCommandToken(tokens[0]) !== 'git') {
         return false;
     }
-
-    const gitAction = normalizeToken(tokens[1]);
-    return ['checkout', 'clean', 'reset', 'restore', 'switch'].includes(gitAction);
+    return isGitDestructiveInvocation(analyzeGitInvocation(tokens));
 }
 
 function isPackageManagerMutation(tokens: string[]): boolean {
@@ -1184,6 +1214,10 @@ function buildSuggestedPrefixRule(tokens: string[]): string[] {
         return [];
     }
 
+    if (command === 'git') {
+        return buildGitSuggestedPrefixRule(analyzeGitInvocation(commandTokens));
+    }
+
     const prefix: string[] = [command];
     if (commandTokens.length > 1) {
         const second = normalizeToken(commandTokens[1]);
@@ -1204,7 +1238,9 @@ function analyzeSegment(
     rawSegment: string,
     projectPath: string,
     allowedMutationRoots: string[],
-    externalAllowedMutationRoots: string[]
+    externalAllowedMutationRoots: string[],
+    /** Directory the segment runs in; null when an earlier `cd` cannot be resolved. */
+    workingDirectory: string | null = projectPath
 ): ShellSegmentAnalysis {
     const tokenized = tokenizeSegment(rawSegment);
     if (tokenized.parseFailed) {
@@ -1246,16 +1282,45 @@ function analyzeSegment(
     const isNetwork = NETWORK_COMMANDS.has(command);
     const findIsDestructive = isFindDestructive(commandTokens, rawSegment);
     const isWrapperCommand = WRAPPER_COMMANDS_REQUIRING_APPROVAL.has(command);
+    const gitContext = buildGitInvocationContext(projectPath, workingDirectory);
+    const gitInvocation = command === 'git' ? analyzeGitInvocation(commandTokens, gitContext) : undefined;
+    const executionPolicy = analyzeCommandExecutionPolicy(command, commandTokens, gitContext);
+    const policyWritePaths = executionPolicy.writePaths
+        .map((token) => stripWrappingQuotes(token))
+        .filter((token) => isLikelyFilePathValue(token) && !isNullDevicePath(token));
+    // GIT_PAGER=, LD_PRELOAD=, HOME= etc. can make any command run code; LANG=C-style ones cannot.
+    const assignmentTokens = (commandInfo.commandIndex >= 0 ? tokens.slice(0, commandInfo.commandIndex) : tokens)
+        .filter((token) => isEnvironmentAssignmentToken(token));
+    const hasInlineEnvironmentAssignments = assignmentTokens.some((token) => !isInertEnvironmentAssignment(token));
+    const declaresNonInertVariable = VARIABLE_DECLARATION_COMMANDS.has(command)
+        && commandTokens.slice(1).some((token) =>
+            isEnvironmentAssignmentToken(token) && !isInertEnvironmentAssignment(token)
+        );
+    const findRunsPrograms = command === 'find'
+        && commandTokens.slice(1).some((token) => FIND_EXEC_ACTIONS.has(stripWrappingQuotes(token)));
+    const executesArbitraryCode = executionPolicy.executesCode
+        || hasInlineEnvironmentAssignments
+        || declaresNonInertVariable
+        || findRunsPrograms
+        || isWrapperCommand;
+    const readOnlyOptionCheck = SAFE_READ_COMMANDS.has(command)
+        ? checkReadOnlyCommandOptions(command, commandTokens.slice(1))
+        : undefined;
+    const hasUnverifiedOptions = !executesArbitraryCode
+        && (executionPolicy.hasUnverifiedOptions === true || (readOnlyOptionCheck !== undefined && !readOnlyOptionCheck.ok));
     const isMutation = MUTATION_COMMANDS.has(command)
         || findIsDestructive
-        || isGitMutation(commandTokens)
+        || (gitInvocation !== undefined && isGitMutationInvocation(gitInvocation))
         || isPackageManagerMutation(commandTokens)
         || isSedOrPerlInPlaceMutation(commandTokens)
-        || hasOutputRedirection(rawSegment);
+        || hasOutputRedirection(rawSegment)
+        || policyWritePaths.length > 0;
     const isDestructive = isDestructiveCommand(command, commandTokens) || findIsDestructive;
-    const segmentPathTokens = extractSegmentPathTokens(command, commandTokens, rawSegment, isMutation);
+    const segmentPathTokens = extractSegmentPathTokens(command, commandTokens, rawSegment, isMutation, policyWritePaths);
     const sensitivePaths = findSensitivePaths(projectPath, segmentPathTokens);
-    const writePathTokens = isMutation ? extractMutationWritePathTokens(command, commandTokens, rawSegment) : [];
+    const writePathTokens = isMutation
+        ? extractMutationWritePathTokens(command, commandTokens, rawSegment, policyWritePaths)
+        : [];
     const dynamicMutationPathTokens = writePathTokens.filter((token) => hasDynamicShellExpansion(token));
     const disallowedMutationPaths = isMutation
         ? findDisallowedMutationPaths(projectPath, allowedMutationRoots, writePathTokens)
@@ -1302,8 +1367,22 @@ function analyzeSegment(
     } else if (isMutation && !writesOnlyToExternalAllowedRoots) {
         reasons.push('Commands that may modify files or system state require approval.');
     }
+    if (hasInlineEnvironmentAssignments || declaresNonInertVariable) {
+        reasons.push(INLINE_ENVIRONMENT_ASSIGNMENT_REASON);
+    }
+    if (findRunsPrograms) {
+        reasons.push('find -exec/-execdir/-ok/-okdir runs a program for every match and requires approval each time.');
+    }
+    reasons.push(...executionPolicy.reasons);
+    if (readOnlyOptionCheck && !readOnlyOptionCheck.ok) {
+        reasons.push(`"${command}" ${readOnlyOptionCheck.reason}; approval is required each time.`);
+    }
     if (isWrapperCommand) {
         reasons.push('Wrapper commands that can execute nested subcommands require approval.');
+    } else if (gitInvocation) {
+        if (!gitInvocation.isReadOnly && !isMutation && executionPolicy.reasons.length === 0) {
+            reasons.push('git invocation is not a recognized read-only form and requires approval.');
+        }
     } else if (!SAFE_READ_COMMANDS.has(command) && !isNetwork && !isMutation) {
         reasons.push('Command is outside the read-only allowlist and requires approval.');
     }
@@ -1318,6 +1397,53 @@ function analyzeSegment(
         reasons: dedupe(reasons),
         isDestructive,
         blocked,
+        executesArbitraryCode,
+        hasUnverifiedOptions,
+    };
+}
+
+const DIRECTORY_CHANGE_COMMANDS = new Set(['cd', 'chdir', 'popd', 'pushd']);
+
+/** Working directory after a cd/pushd/popd, or null if it cannot be resolved statically. */
+function resolveDirectoryChange(commandTokens: string[], currentDirectory: string | null): string | null {
+    const command = normalizeCommandToken(commandTokens[0] || '');
+    if (command === 'popd' || currentDirectory === null) {
+        return null;
+    }
+    const operands = commandTokens.slice(1).filter((token) => !/^-[LPe@]+$/.test(token));
+    if (operands.length > 1 || operands.some((token) => token.startsWith('-'))) {
+        return null;
+    }
+    const target = operands.length === 0 ? '~' : operands[0];
+    return resolveDirectoryOperand(target, currentDirectory);
+}
+
+function resolveDirectoryOperand(target: string, currentDirectory: string): string | null {
+    if (hasDynamicShellExpansion(target) || /[*?[]/.test(target) || target === '-') {
+        return null;
+    }
+    let expanded = target;
+    if (expanded === '~' || expanded.startsWith('~/')) {
+        expanded = path.join(os.homedir(), expanded.slice(1));
+    } else if (expanded.startsWith('~')) {
+        return null;
+    }
+    return resolvePathWithRealpath(path.resolve(currentDirectory, expanded));
+}
+
+function buildGitInvocationContext(projectPath: string, workingDirectory: string | null): GitInvocationContext {
+    return {
+        workingDirectoryInsideProject: workingDirectory !== null && isPathWithin(projectPath, workingDirectory),
+        isChdirChainInsideProject: (directories) => {
+            let current = workingDirectory;
+            for (const directory of directories) {
+                if (current === null) {
+                    return false;
+                }
+                current = resolveDirectoryOperand(stripWrappingQuotes(directory), current);
+            }
+            return current !== null && isPathWithin(projectPath, current);
+        },
     };
 }
 
@@ -1350,7 +1476,15 @@ export function matchesPrefixRule(tokens: string[], rule: string[]): boolean {
 }
 
 export function isAnalysisCoveredByRules(analysis: ShellCommandAnalysis, rules: string[][]): boolean {
-    if (analysis.blocked || analysis.isDestructive || analysis.isComplexSyntax) {
+    // A rule like `git` must never auto-approve `git -c alias.x=!cmd x`.
+    if (
+        analysis.blocked
+        || analysis.isDestructive
+        || analysis.isComplexSyntax
+        || analysis.executesArbitraryCode
+        || analysis.hasUnverifiedOptions
+        || analysis.segments.some((segment) => segment.executesArbitraryCode || segment.hasUnverifiedOptions)
+    ) {
         return false;
     }
 
@@ -1403,12 +1537,26 @@ function analyzeGenericShellCommand(
         ...resolvedExternalMutationRoots,
     ]);
 
-    const analyzedSegments = segmentsToAnalyze.map((segment) =>
-        analyzeSegment(segment, resolvedProjectPath, allowedMutationRoots, resolvedExternalMutationRoots)
-    );
+    // Track cd so git is judged in the directory it actually runs in.
+    let workingDirectory: string | null = resolvedProjectPath;
+    const analyzedSegments = segmentsToAnalyze.map((segment) => {
+        const analysis = analyzeSegment(
+            segment,
+            resolvedProjectPath,
+            allowedMutationRoots,
+            resolvedExternalMutationRoots,
+            workingDirectory
+        );
+        if (DIRECTORY_CHANGE_COMMANDS.has(analysis.command)) {
+            workingDirectory = resolveDirectoryChange(resolveCommandTokens(analysis.tokens).commandTokens, workingDirectory);
+        }
+        return analysis;
+    });
 
     const blocked = analyzedSegments.some((segment) => segment.blocked);
     const isDestructive = analyzedSegments.some((segment) => segment.isDestructive);
+    const executesArbitraryCode = analyzedSegments.some((segment) => segment.executesArbitraryCode === true);
+    const hasUnverifiedOptions = analyzedSegments.some((segment) => segment.hasUnverifiedOptions === true);
     const segmentReasons = analyzedSegments.flatMap((segment) => segment.reasons);
     const reasons: string[] = [...segmentReasons];
 
@@ -1426,7 +1574,9 @@ function analyzeGenericShellCommand(
     const preferredSegment = analyzedSegments.find((segment) =>
         segment.requiresApproval && !segment.blocked && !segment.isDestructive && segment.tokens.length > 0
     );
-    const suggestedPrefixRule = preferredSegment ? buildSuggestedPrefixRule(preferredSegment.tokens) : [];
+    const suggestedPrefixRule = preferredSegment && !executesArbitraryCode && !hasUnverifiedOptions
+        ? buildSuggestedPrefixRule(preferredSegment.tokens)
+        : [];
 
     return {
         requiresApproval,
@@ -1434,6 +1584,8 @@ function analyzeGenericShellCommand(
         reasons: dedupe(reasons),
         suggestedPrefixRule,
         isDestructive,
+        executesArbitraryCode,
+        hasUnverifiedOptions,
         isComplexSyntax,
         runInBackground,
         segments: analyzedSegments,

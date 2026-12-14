@@ -17,7 +17,7 @@
  */
 
 import * as assert from 'assert';
-import { analyzeShellCommand } from '../../ai-features/agent-mode/tools/shell_sandbox';
+import { analyzeShellCommand, isAnalysisCoveredByRules } from '../../ai-features/agent-mode/tools/shell_sandbox';
 import { analyzePowerShellCommand } from '../../ai-features/agent-mode/tools/shell_sandbox_powershell';
 
 const WINDOWS_PROJECT_PATH = 'C:\\mi-shell-sandbox-project';
@@ -98,17 +98,106 @@ suite('Shell Sandbox PowerShell Tests', () => {
         assert.ok(analysis.reasons.some((reason) => reason.includes('git commit')));
     });
 
-    test('powershell git branch requires -r/--remotes to be treated as read-only', () => {
+    test('powershell git branch is read-only only in its listing forms', () => {
         const remoteOnlyAnalysis = analyzePowerShellCommand('git branch -r', WINDOWS_PROJECT_PATH, false, {
             parseAst: () => buildParsedAstCommand('git', ['branch', '-r']),
         });
         assert.strictEqual(remoteOnlyAnalysis.requiresApproval, false);
 
-        const localBranchAnalysis = analyzePowerShellCommand('git branch', WINDOWS_PROJECT_PATH, false, {
+        const listAnalysis = analyzePowerShellCommand('git branch', WINDOWS_PROJECT_PATH, false, {
             parseAst: () => buildParsedAstCommand('git', ['branch']),
         });
-        assert.strictEqual(localBranchAnalysis.requiresApproval, true);
-        assert.ok(localBranchAnalysis.reasons.some((reason) => reason.includes('git branch')));
+        assert.strictEqual(listAnalysis.requiresApproval, false);
+
+        const createAnalysis = analyzePowerShellCommand('git branch feature', WINDOWS_PROJECT_PATH, false, {
+            parseAst: () => buildParsedAstCommand('git', ['branch', 'feature']),
+        });
+        assert.strictEqual(createAnalysis.requiresApproval, true);
+        assert.ok(createAnalysis.reasons.some((reason) => reason.includes('git branch')));
+    });
+
+    test('powershell git config override requires approval and cannot be session-approved', () => {
+        // -c is a parameter in the AST, so only elementTexts keeps source order.
+        const parsed = buildParsedAstCommand('git', ['core.fsmonitor=!calc', 'status']);
+        parsed.commands[0] = {
+            ...parsed.commands[0],
+            parameters: [{ name: 'c', text: '-c' }],
+            elementTexts: ['-c', 'core.fsmonitor=!calc', 'status'],
+        } as unknown as typeof parsed.commands[0];
+
+        const analysis = analyzePowerShellCommand('git -c core.fsmonitor=!calc status', WINDOWS_PROJECT_PATH, false, {
+            parseAst: () => parsed,
+        });
+        assert.strictEqual(analysis.requiresApproval, true);
+        assert.strictEqual(analysis.executesArbitraryCode, true);
+        assert.deepStrictEqual(analysis.suggestedPrefixRule, []);
+        assert.strictEqual(isAnalysisCoveredByRules(analysis, [['git']]), false);
+    });
+
+    test('powershell git subcommand options in source order keep read-only forms auto-approved', () => {
+        const parsed = buildParsedAstCommand('git', ['log']);
+        parsed.commands[0] = {
+            ...parsed.commands[0],
+            parameters: [{ name: '-oneline', text: '--oneline' }],
+            elementTexts: ['log', '--oneline'],
+        } as unknown as typeof parsed.commands[0];
+
+        const analysis = analyzePowerShellCommand('git log --oneline', WINDOWS_PROJECT_PATH, false, {
+            parseAst: () => parsed,
+        });
+        assert.strictEqual(analysis.requiresApproval, false);
+    });
+
+    test('powershell environment assignment before git requires approval', () => {
+        const analysis = analyzePowerShellCommand(`$env:GIT_PAGER = 'calc'; git log`, WINDOWS_PROJECT_PATH, false, {
+            parseAst: () => buildParsedAstCommand('git', ['log']),
+        });
+        assert.strictEqual(analysis.requiresApproval, true);
+        assert.strictEqual(analysis.executesArbitraryCode, true);
+        assert.strictEqual(isAnalysisCoveredByRules(analysis, [['git']]), false);
+    });
+
+    test('powershell git after a location change requires approval', () => {
+        const parsed = buildParsedAstCommand('Set-Location', ['C:\\Users\\dev\\AppData\\Local\\Temp\\x']);
+        parsed.commands.push(buildParsedAstCommand('git', ['status']).commands[0]);
+        const analysis = analyzePowerShellCommand('Set-Location C:\\Users\\dev\\AppData\\Local\\Temp\\x; git status', WINDOWS_PROJECT_PATH, false, {
+            parseAst: () => parsed,
+        });
+        assert.strictEqual(analysis.requiresApproval, true);
+        assert.strictEqual(analysis.executesArbitraryCode, true);
+        assert.strictEqual(isAnalysisCoveredByRules(analysis, [['set-location'], ['git']]), false);
+    });
+
+    test('powershell git read-only subcommand with an unlisted option needs approval every time', () => {
+        const parsed = buildParsedAstCommand('git', ['log']);
+        parsed.commands[0] = {
+            ...parsed.commands[0],
+            parameters: [{ name: '-show-signature', text: '--show-signature' }],
+            elementTexts: ['log', '--show-signature'],
+        } as unknown as typeof parsed.commands[0];
+
+        const analysis = analyzePowerShellCommand('git log --show-signature', WINDOWS_PROJECT_PATH, false, {
+            parseAst: () => parsed,
+        });
+        assert.strictEqual(analysis.requiresApproval, true);
+        assert.deepStrictEqual(analysis.suggestedPrefixRule, []);
+        assert.strictEqual(isAnalysisCoveredByRules(analysis, [['git'], ['git', 'log']]), false);
+    });
+
+    test('powershell git session rule suggestion names the subcommand', () => {
+        const analysis = analyzePowerShellCommand('git push', WINDOWS_PROJECT_PATH, false, {
+            parseAst: () => buildParsedAstCommand('git', ['push']),
+        });
+        assert.deepStrictEqual(analysis.suggestedPrefixRule, ['git', 'push']);
+    });
+
+    test('powershell ssh cannot be session-approved', () => {
+        const analysis = analyzePowerShellCommand(`ssh -o ProxyCommand=calc host`, WINDOWS_PROJECT_PATH, false, {
+            parseAst: () => buildParsedAstCommand('ssh', ['-o', 'ProxyCommand=calc', 'host']),
+        });
+        assert.strictEqual(analysis.requiresApproval, true);
+        assert.strictEqual(analysis.executesArbitraryCode, true);
+        assert.strictEqual(isAnalysisCoveredByRules(analysis, [['ssh']]), false);
     });
 
     test('powershell network command requires approval', () => {

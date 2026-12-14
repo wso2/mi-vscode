@@ -31,6 +31,7 @@ export interface PowerShellAstCommand {
     parameters: PowerShellAstParameter[];
     arguments: string[];
     positionalArguments: string[];
+    elementTexts?: string[];
 }
 
 export interface PowerShellAstRedirection {
@@ -92,8 +93,12 @@ foreach ($commandAst in $ast.FindAll({ param($node) $node -is [System.Management
     $parameters = @()
     $arguments = @()
     $positionalArguments = @()
+    $elementTexts = @()
     for ($i = 0; $i -lt $elements.Count; $i++) {
         $element = $elements[$i]
+        if ($i -gt 0) {
+            $elementTexts += [string]$element.Extent.Text
+        }
         if ($element -is [System.Management.Automation.Language.CommandParameterAst]) {
             $argText = $null
             if ($element.Argument) {
@@ -119,6 +124,7 @@ foreach ($commandAst in $ast.FindAll({ param($node) $node -is [System.Management
         parameters = $parameters
         arguments = $arguments
         positionalArguments = $positionalArguments
+        elementTexts = $elementTexts
     }
 }
 
