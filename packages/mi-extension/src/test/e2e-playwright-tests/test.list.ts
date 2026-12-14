@@ -57,8 +57,9 @@ test.describe(multiWorkspaceTests);
 test.describe(dataMapperTests);
 test.describe(overviewPageTests);
 test.describe(openEntryPointArtifact);
-test.describe(connectionTests);
-test.describe(connectorTests);
+// TODO: Temporarily skipped; re-enable once maven issue is sorted.
+test.describe.skip(connectionTests);
+test.describe.skip(connectorTests);
 test.describe(inboundEpTests);
 test.describe(logMediatorTests);
 test.describe(cacheMediatorTests);

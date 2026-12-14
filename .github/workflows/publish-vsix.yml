@@ -17,6 +17,11 @@ on:
         type: boolean
         required: true
         default: false
+      publishLS:
+        description: Publish the language server to Nexus (ignored for pre-releases)
+        type: boolean
+        required: true
+        default: true
       workflowRunId:
         required: true
 
@@ -32,7 +37,7 @@ jobs:
   # Runs before the marketplace publish so that a Nexus failure leaves nothing published.
   PublishLSToNexus:
     name: Publish language server to Nexus
-    if: ${{ github.event.inputs.isPreRelease == 'false' }}
+    if: ${{ github.event.inputs.isPreRelease == 'false' && github.event.inputs.publishLS == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - name: Download artifact
@@ -115,7 +120,7 @@ jobs:
   publish:
     name: Publish vsix to marketplaces
     needs: PublishLSToNexus
-    # Pre-releases skip the Nexus job, so allow "skipped" as well as "success".
+    # Pre-releases and runs with publishLS unchecked skip the Nexus job, so allow "skipped" as well as "success".
     if: ${{ !cancelled() && (needs.PublishLSToNexus.result == 'success' || needs.PublishLSToNexus.result == 'skipped') }}
     runs-on: ubuntu-latest
     env:
