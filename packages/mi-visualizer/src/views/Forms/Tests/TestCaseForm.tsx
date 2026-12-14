@@ -101,7 +101,8 @@ export function TestCaseForm(props: TestCaseFormProps) {
     const [inputProperties, setInputProperties] = useState<any[]>([]);
     const [inputVariables, setInputVariables] = useState<any[]>([]);
     const [isVariablesSupported, setIsVariablesSupported] = useState(false);
-    const [isPropertyTypeSupported, setIsPropertyTypeSupported] = useState(false);
+    // undefined until the runtime version is known
+    const [isPropertyTypeSupported, setIsPropertyTypeSupported] = useState<boolean | undefined>(undefined);
     const [assertions, setAssertions] = useState<any[]>([]);
     const [showAIDialog, setShowAIDialog] = useState(false);
     const [aiPrompt, setAiPrompt] = useState("");
@@ -142,7 +143,8 @@ export function TestCaseForm(props: TestCaseFormProps) {
                     helpTip: "",
                 },
             },
-            ...(isPropertyTypeSupported ? [{
+            // Hide only when unsupported, as editing a property drops fields that are not shown
+            ...(isPropertyTypeSupported !== false ? [{
                 type: "attribute",
                 value: {
                     name: "propertyType",
@@ -357,7 +359,9 @@ export function TestCaseForm(props: TestCaseFormProps) {
                 const useStringOrExpression = runtimeVersion && compareVersions(runtimeVersion, "4.4.0") >= 0;
                 setAssertionsFormData(createAssertionsFormData(useStringOrExpression, props.testSuiteType));
                 setIsVariablesSupported(!!runtimeVersion && compareVersions(runtimeVersion, RUNTIME_VERSION_450) >= 0);
-                setIsPropertyTypeSupported(!!runtimeVersion && isPropertyTypeSupportedRuntime(runtimeVersion));
+                if (runtimeVersion) {
+                    setIsPropertyTypeSupported(isPropertyTypeSupportedRuntime(runtimeVersion));
+                }
             } catch (error) {
                 console.error('Error getting runtime version:', error);
                 // Fallback to default configuration (stringOrExpression)
@@ -392,7 +396,7 @@ export function TestCaseForm(props: TestCaseFormProps) {
                         propertyName: prop[0],
                         propertyScope: prop[1] || "default",
                         propertyValue: prop[2],
-                        propertyType: prop[3] || "STRING"
+                        propertyType: prop[3]
                     })) : [];
 
                 // Convert variables to new format
@@ -487,7 +491,8 @@ export function TestCaseForm(props: TestCaseFormProps) {
             prop.propertyName,
             prop.propertyScope,
             prop.propertyValue,
-            isPropertyTypeSupported ? prop.propertyType : undefined
+            // Keep the loaded type unless the runtime is confirmed not to support it
+            isPropertyTypeSupported === false ? undefined : prop.propertyType
         ]);
 
         // Convert variables back to array format
