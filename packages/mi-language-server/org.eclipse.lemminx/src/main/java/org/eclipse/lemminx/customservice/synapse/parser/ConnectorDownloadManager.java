@@ -32,6 +32,9 @@ import org.eclipse.lemminx.customservice.synapse.parser.connectorConfig.Connecto
 import org.eclipse.lemminx.customservice.synapse.parser.connectorConfig.DependencyOverride;
 import org.eclipse.lemminx.customservice.synapse.schemagen.json.JSONArray;
 import org.eclipse.lemminx.customservice.synapse.schemagen.json.JSONObject;
+import org.eclipse.lemminx.customservice.synapse.parser.pom.MavenRepository;
+import org.eclipse.lemminx.customservice.synapse.parser.pom.MavenRepositoryFetcher;
+import org.eclipse.lemminx.customservice.synapse.parser.pom.PomPropertyResolver;
 import org.eclipse.lemminx.customservice.synapse.utils.Constant;
 import org.eclipse.lemminx.customservice.synapse.utils.Utils;
 
@@ -85,6 +88,12 @@ public class ConnectorDownloadManager {
         deleteRemovedConnectors(downloadDirectory, dependencies, projectPath);
         List<String> failedDependencies = new ArrayList<>();
         List<String> fromIntegrationProjectDependencies = new ArrayList<>();
+        // With local Maven, http(s) repositories are left to Maven so settings.xml applies.
+        boolean useLocalMaven = Utils.useLocalMaven(projectPath);
+        List<MavenRepository> repositories = PomPropertyResolver.loadFromProjectPom(projectPath).getRepositories()
+                .stream()
+                .filter(repository -> !useLocalMaven || MavenRepositoryFetcher.isFileRepository(repository.getUrl()))
+                .collect(Collectors.toList());
 
         for (DependencyDetails dependency : dependencies) {
             String dependencyId =
@@ -105,6 +114,10 @@ public class ConnectorDownloadManager {
                         dependency.getArtifact(), dependency.getVersion(), dependency.getType())) != null) {
                     LOGGER.log(Level.INFO, "Copying dependency from local repository: " + connector.getName());
                     copyFile(existingArtifact.getPath(), downloadDirectory.getPath());
+                } else if (MavenRepositoryFetcher.fetch(repositories, dependency.getGroupId(),
+                        dependency.getArtifact(), dependency.getVersion(), Constant.ZIP_EXTENSION_NO_DOT, connector)) {
+                    LOGGER.log(Level.INFO, "Fetched dependency from a repository declared in the POM: "
+                            + connector.getName());
                 } else {
                     LOGGER.log(Level.INFO, "Downloading dependency: " + connector.getName());
                     Utils.downloadConnector(dependency.getGroupId(), dependency.getArtifact(), dependency.getVersion(),

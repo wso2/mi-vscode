@@ -38,6 +38,9 @@ interface MachineContext extends VisualizerLocation {
     isLegacyRuntime?: boolean;
 }
 
+// Upper bound for waiting on an existing panel's first webviewReady, in case its content never loads.
+const WEBVIEW_READY_TIMEOUT_MS = 10000;
+
 const stateMachine = createMachine<MachineContext>({
     id: 'mi',
     initial: 'initialize',
@@ -437,22 +440,35 @@ const stateMachine = createMachine<MachineContext>({
                         });
                     }
                 } else {
-                    const webview = webviews.get(context.projectUri)?.getWebview();
-                    if (webview) {
-                        webview.reveal(ViewColumn.Active);
+                    const visualizerWebview = webviews.get(context.projectUri);
+                    const webview = visualizerWebview?.getWebview();
+                    try {
+                        if (webview) {
+                            webview.reveal(ViewColumn.Active);
 
-                        // wait until webview is ready
-                        const start = Date.now();
-                        while (!webview.visible && Date.now() - start < 5000) {
-                            await new Promise(resolve => setTimeout(resolve, 10));
+                            // wait until webview is ready
+                            const start = Date.now();
+                            while (!webview.visible && Date.now() - start < 5000) {
+                                await new Promise(resolve => setTimeout(resolve, 10));
+                            }
+                            // The panel may have been created before this state machine. Wait for its first
+                            // webviewReady so it isn't mistaken for the Pulling Dependencies view completing.
+                            await Promise.race([
+                                visualizerWebview!.whenReady(),
+                                new Promise(resolve => setTimeout(resolve, WEBVIEW_READY_TIMEOUT_MS))
+                            ]);
+                            // Skip the title update if the panel was closed while waiting.
+                            if (setTitle && webviews.get(context.projectUri) === visualizerWebview) {
+                                const workspaces = vscode.workspace.workspaceFolders;
+                                const projectName = workspaces && workspaces.length > 1 ? path.basename(context.projectUri!) : '';
+                                webview.title = projectName ? `${context.view} - ${projectName}` : context.view!;
+                            }
                         }
-                        if (setTitle) {
-                            const workspaces = vscode.workspace.workspaceFolders;
-                            const projectName = workspaces && workspaces.length > 1 ? path.basename(context.projectUri!) : '';
-                            webview.title = projectName ? `${context.view} - ${projectName}` : context.view!;
-                        }
+                    } catch (error) {
+                        console.error('Failed to prepare the visualizer panel:', error);
+                    } finally {
+                        resolve(true);
                     }
-                    resolve(true);
                 }
             });
         },

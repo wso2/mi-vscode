@@ -25,7 +25,7 @@ import { getComposerJSFiles } from '../util';
 import { RPCLayer } from '../RPCLayer';
 import { extension } from '../MIExtensionContext';
 import { getStateMachine, updateSetupEnvironmentContext } from '../stateMachine';
-import { MACHINE_VIEW } from '@wso2/mi-core';
+import { MACHINE_VIEW, webviewReady } from '@wso2/mi-core';
 import { refreshDiagram } from './activate';
 import { MILanguageClient } from '../lang-client/activator';
 import { hasOpenedDocumentInProject } from '../util/workspace';
@@ -40,6 +40,7 @@ export class VisualizerWebview {
     private _disposables: vscode.Disposable[] = [];
     private beside: boolean;
     private projectUri: string;
+    private readonly _ready: Promise<void>;
 
     constructor(view: MACHINE_VIEW, projectUri: string, beside: boolean = false) {
         this.projectUri = projectUri;
@@ -47,7 +48,15 @@ export class VisualizerWebview {
         this._panel = this.createWebview(view, beside);
         this._panel.onDidDispose(async () => await this.dispose(), null, this._disposables);
         this._panel.webview.html = this.getWebviewContent(this._panel.webview);
-        RPCLayer.create(this._panel, projectUri);
+        const participant = RPCLayer.create(this._panel, projectUri);
+        let markReady: () => void;
+        this._ready = new Promise<void>(resolve => markReady = resolve);
+        // The messenger is shared with other webviews, so only accept this panel's ready signal.
+        const readyRegistration = RPCLayer._messengers.get(projectUri)
+            ?.onNotification(webviewReady, () => markReady(), { sender: participant });
+        if (readyRegistration) {
+            this._disposables.push(readyRegistration);
+        }
         this._disposables.push(DefaultServer.getInstance().registerVisualizerPanel(this._panel));
 
         this._panel.onDidChangeViewState(() => {
@@ -58,6 +67,13 @@ export class VisualizerWebview {
                 refreshDiagram(projectUri);
             }
         });
+    }
+
+    /**
+     * Resolves once the webview has loaded and sent its first {@code webviewReady} notification.
+     */
+    public whenReady(): Promise<void> {
+        return this._ready;
     }
 
     private createWebview(view: MACHINE_VIEW, beside: boolean): vscode.WebviewPanel {

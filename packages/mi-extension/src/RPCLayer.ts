@@ -39,14 +39,16 @@ const platform = getPlatform();
 export class RPCLayer {
     static _messengers: Map<string, Messenger> = new Map();
 
-    static create(webViewPanel: WebviewPanel, projectUri: string): void {
+    /**
+     * Registers the panel with the project's messenger and returns the panel's messenger participant.
+     */
+    static create(webViewPanel: WebviewPanel, projectUri: string): ReturnType<Messenger['registerWebviewPanel']> {
         if (this._messengers.has(projectUri)) {
-            this._messengers.get(projectUri)!.registerWebviewPanel(webViewPanel as WebviewPanel);
-            return;
+            return this._messengers.get(projectUri)!.registerWebviewPanel(webViewPanel as WebviewPanel);
         }
         const messenger = new Messenger();
         this._messengers.set(projectUri, messenger);
-        messenger.registerWebviewPanel(webViewPanel as WebviewPanel);
+        const participant = messenger.registerWebviewPanel(webViewPanel as WebviewPanel);
 
         // ----- Main Webview RPC Methods
         messenger.onRequest(getVisualizerState, () => getContext(projectUri));
@@ -81,6 +83,7 @@ export class RPCLayer {
         StateMachineAI.service().onTransition((state) => {
             messenger.sendNotification(aiStateChanged, { type: 'webview', webviewType: AiPanelWebview.viewType }, state.value);
         });
+        return participant;
     }
 
     static getMessenger(projectUri: string): Messenger | undefined {
