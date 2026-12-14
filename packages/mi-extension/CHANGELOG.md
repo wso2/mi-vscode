@@ -2,7 +2,14 @@
 
 All notable changes to the "micro-integrator" extension will be documented in this file.   
 
-## [4.2.4] - 2026-12-11
+## [4.2.5] - 2026-12-16            
+
+### Fixed      
+
+Fixed: Support for sequence debugging for OMElement (OM) properties in WSO2 Micro Integrator ([#3017](https://github.com/wso2/product-integrator/issues/3017))         
+Fixed: CAR dependencies are not resolved from remote repositories or when the version is referred from a property ([#5138](https://github.com/wso2/product-integrator-mi/issues/5138))    
+
+## [4.2.4] - 2026-12-11       
 
 ### Fixed   
 
