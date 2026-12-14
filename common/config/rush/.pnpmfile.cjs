@@ -26,7 +26,7 @@ module.exports = {
         if (deps['diff']) deps['diff'] = '8.0.3';
         if (deps['eslint']) deps['eslint'] = '^9.27.0';
         if (deps['fast-xml-parser']) deps['fast-xml-parser'] = '5.12.1';
-        if (deps['unzipper']) deps['unzipper'] = '0.12.4';
+        if (deps['unzipper']) deps['unzipper'] = '0.12.5';
         if (deps['esbuild']) deps['esbuild'] = '0.25.12';
         if (deps['lodash']) deps['lodash'] = '4.18.0';
         if (deps['qs']) deps['qs'] = '6.16.1';
@@ -57,6 +57,7 @@ module.exports = {
         if (deps['@nevware21/ts-utils']) deps['@nevware21/ts-utils'] = '0.14.0'; // security fix: CVE-2026-46681 (prototype pollution)
         if (deps['webpack-dev-server']) deps['webpack-dev-server'] = '5.2.6'; // security fix
         if (deps['fast-uri']) deps['fast-uri'] = '3.1.9';
+        if (deps['css-what']) deps['css-what'] = '8.1.0';
         if (deps['@azure/msal-node']) deps['@azure/msal-node'] = '7.1.0';
         if (deps['markdown-it']) {
           if (/^[\s\^~><=]*14[.\s]/.test(deps['markdown-it'])) {
@@ -93,9 +94,9 @@ module.exports = {
           const majorMatch = String(currentVersion).match(/^\s*[\^~><=]*\s*(\d+)\b/);
           const major = majorMatch ? Number(majorMatch[1]) : null;
           if (major === 8) {
-            deps['protobufjs'] = '8.6.6'; // security fixes
+            deps['protobufjs'] = '8.8.0'; // security fixes
           } else {
-            deps['protobufjs'] = '7.6.5'; // security fixes
+            deps['protobufjs'] = '7.6.6'; // security fixes
           }
         }
         if (deps['form-data']) {
