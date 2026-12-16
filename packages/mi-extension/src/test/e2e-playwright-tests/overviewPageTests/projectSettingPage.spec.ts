@@ -96,7 +96,7 @@ export default function createTests() {
                 await overviewPage.closeDependencyManager();
             });
 
-            await test.step.skip('Add Connector Dependencies', async () => {
+            await test.step('Add Connector Dependencies', async () => {
                 console.log('Starting to add connector dependencies');
                 await waitUntilPomNotContains(page.page, pomFilePath,
                     '<artifactId>mi-connector-amazonsqs</artifactId>');
@@ -110,7 +110,7 @@ export default function createTests() {
                 await waitUntilPomContains(page.page, pomFilePath, '<artifactId>mi-connector-amazonsqs</artifactId>');
             });
 
-            await test.step.skip('Update Connector Dependencies', async () => {
+            await test.step('Update Connector Dependencies', async () => {
                 console.log('Starting to update connector dependencies');
                 await waitUntilPomNotContains(page.page, pomFilePath, '<version>3.0.1</version>');
                 const overviewPage = new Overview(page.page);
@@ -122,7 +122,7 @@ export default function createTests() {
                 await waitUntilPomContains(page.page, pomFilePath, '<version>3.0.1</version>');
             });
 
-            await test.step.skip('Delete Connector Dependencies', async () => {
+            await test.step('Delete Connector Dependencies', async () => {
                 console.log('Starting to delete connector dependencies');
                 const overviewPage = new Overview(page.page);
                 await overviewPage.init();
