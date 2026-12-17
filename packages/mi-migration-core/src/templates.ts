@@ -364,6 +364,38 @@ export const rootPomXmlContent = async (
             <enabled>false</enabled>
           </releases>
       </repository>
+      <repository>
+          <id>choreolabs-releases</id>
+          <name>Choreo Labs Releases Repository</name>
+          <url>https://maven.choreolabs.com/nexus/repository/releases/</url>
+          <releases>
+            <enabled>true</enabled>
+            <updatePolicy>daily</updatePolicy>
+            <checksumPolicy>ignore</checksumPolicy>
+          </releases>
+      </repository>
+      <repository>
+          <id>choreolabs-snapshots</id>
+          <name>Choreo Labs Snapshot Repository</name>
+          <url>https://maven.choreolabs.com/nexus/repository/snapshots/</url>
+          <snapshots>
+            <enabled>true</enabled>
+            <updatePolicy>daily</updatePolicy>
+          </snapshots>
+          <releases>
+            <enabled>false</enabled>
+          </releases>
+      </repository>
+      <repository>
+          <id>choreolabs-public</id>
+          <name>Choreo Labs Public Repository</name>
+          <url>https://maven.choreolabs.com/nexus/repository/wso2-public/</url>
+          <releases>
+            <enabled>true</enabled>
+            <updatePolicy>daily</updatePolicy>
+            <checksumPolicy>ignore</checksumPolicy>
+          </releases>
+      </repository>
     </repositories>
     <pluginRepositories>
       <pluginRepository>
@@ -386,6 +418,28 @@ export const rootPomXmlContent = async (
         </releases>
         <id>wso2-nexus</id>
         <url>https://maven.wso2.org/nexus/content/groups/wso2-public/</url>
+      </pluginRepository>
+      <pluginRepository>
+        <id>choreolabs-snapshots</id>
+        <name>Choreo Labs Snapshot Repository</name>
+        <url>https://maven.choreolabs.com/nexus/repository/snapshots/</url>
+        <snapshots>
+          <enabled>true</enabled>
+          <updatePolicy>daily</updatePolicy>
+        </snapshots>
+        <releases>
+          <enabled>false</enabled>
+        </releases>
+      </pluginRepository>
+      <pluginRepository>
+        <id>choreolabs-public</id>
+        <name>Choreo Labs Public Repository</name>
+        <url>https://maven.choreolabs.com/nexus/repository/wso2-public/</url>
+        <releases>
+          <enabled>true</enabled>
+          <updatePolicy>daily</updatePolicy>
+          <checksumPolicy>ignore</checksumPolicy>
+        </releases>
       </pluginRepository>
     </pluginRepositories>
     <profiles>
