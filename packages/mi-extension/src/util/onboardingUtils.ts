@@ -34,6 +34,7 @@ import { LATEST_MI_VERSION, compareVersions, getSynapseCoreVersionForRuntime, SY
 export { LATEST_MI_VERSION, compareVersions, getSynapseCoreVersionForRuntime, SYNAPSE_CORE_VERSION_460_AND_ABOVE, SYNAPSE_CORE_VERSION_BELOW_460 };
 import { runCommand, runBasicCommand } from '../test-explorer/runner';
 import { escapeShellArg } from './shellEscapeUtils';
+import { addMissingMavenRepositories, DOCKER_BUILD_MODULE, getPomModules, PomKind, PomUpdate } from './mavenRepositoryUtils';
 import { XMLParser, XMLBuilder } from "fast-xml-parser";
 
 const AdmZip = require('adm-zip');
@@ -117,11 +118,196 @@ export async function ensureMavenWrapper(projectUri: string): Promise<void> {
     }
 }
 
+const mavenRepositoryPrompts = new Map<string, Promise<boolean>>();
+
+/**
+ * Checks that the project POM has the required Maven repositories. When some are missing, the user must either
+ * add them or close the project.
+ * For a project in a consolidated project, the root POM, every module POM and the docker-build POM are checked
+ * together, and the user is asked once for all of them.
+ *
+ * @returns {@code true} if the POMs have the repositories, or they were added
+ */
+export async function ensureRequiredMavenRepositories(projectUri: string): Promise<boolean> {
+    const consolidatedRoot = findConsolidatedRoot(projectUri);
+    const key = consolidatedRoot ?? projectUri;
+    const currentPrompt = mavenRepositoryPrompts.get(key);
+    if (currentPrompt) {
+        return currentPrompt;
+    }
+    const prompt = promptForMissingMavenRepositories(projectUri, consolidatedRoot);
+    mavenRepositoryPrompts.set(key, prompt);
+    try {
+        return await prompt;
+    } finally {
+        mavenRepositoryPrompts.delete(key);
+    }
+}
+
+/**
+ * Returns the consolidated root of the project opened.
+ */
+function findConsolidatedRoot(projectUri: string): string | undefined {
+    if (isConsolidatedProject(projectUri)) {
+        return projectUri;
+    }
+    const parent = path.dirname(projectUri);
+    return isConsolidatedProject(parent) && getModuleDirs(parent).includes(path.resolve(projectUri))
+        ? parent : undefined;
+}
+
+function getModuleDirs(consolidatedRoot: string): string[] {
+    return getPomModules(fs.readFileSync(path.join(consolidatedRoot, 'pom.xml'), 'utf-8'))
+        .map(module => path.resolve(consolidatedRoot, module));
+}
+
+async function promptForMissingMavenRepositories(projectUri: string, consolidatedRoot?: string): Promise<boolean> {
+    const updates = await findPomUpdates(projectUri, consolidatedRoot);
+    if (updates.length === 0) {
+        return true;
+    }
+    if (await showMavenRepositoryPrompt(updates, projectUri, consolidatedRoot) === 'update') {
+        if (await applyPomUpdates(updates)) {
+            return true;
+        }
+        vscode.window.showErrorMessage(
+            `Failed to update the pom.xml files of ${path.basename(consolidatedRoot ?? projectUri)}.`);
+    }
+    await closeProject(projectUri, consolidatedRoot);
+    return false;
+}
+
+async function showMavenRepositoryPrompt(updates: PomUpdate[], projectUri: string, consolidatedRoot?: string):
+    Promise<'update' | 'close'> {
+    const name = path.basename(consolidatedRoot ?? projectUri);
+    let message: string;
+    let detail: string;
+    if (consolidatedRoot) {
+        const files = updates.map(update => path.relative(consolidatedRoot, update.document.uri.fsPath).split(path.sep)
+            .join('/'));
+        message = `The pom.xml files of project ${name} need to be updated`;
+        detail = 'WSO2 Maven artifacts are now also served from maven.choreolabs.com. The maven.choreolabs.com '
+            + `repositories will be added to:\n\n${files.join('\n')}\n\n`;
+    } else {
+        // Entries are "<element> <id>". The same repository can be added as both kinds, so list each ID once.
+        const entries = updates[0].added.map(entry => entry.split(' '));
+        const ids = [...new Set(entries.map(([, id]) => id))];
+        const hasRepositories = entries.some(([element]) => element === 'repository');
+        const hasPluginRepositories = entries.some(([element]) => element === 'pluginRepository');
+        const kinds = hasRepositories && hasPluginRepositories ? 'repositories and plugin repositories'
+            : hasRepositories ? 'repositories' : 'plugin repositories';
+        message = `The pom.xml of project ${name} needs to be updated`;
+        detail = `WSO2 Maven artifacts are now also served from maven.choreolabs.com. The following ${kinds} `
+            + `will be added to pom.xml:\n\n${ids.join('\n')}\n\n`;
+    }
+    const updateOption: vscode.MessageItem = { title: 'Update pom.xml' };
+    const closeOption: vscode.MessageItem = { title: 'Close Project', isCloseAffordance: true };
+    const selection = await vscode.window.showWarningMessage(
+        message,
+        { modal: true, detail: detail + 'The project cannot be opened without them.' },
+        updateOption,
+        closeOption
+    );
+
+    return selection === updateOption ? 'update' : 'close';
+}
+
+/**
+ * Returns the POMs that are missing repositories. For a consolidated project, these can be the root POM, the module
+ * POMs and the docker-build POM.
+ */
+async function findPomUpdates(projectUri: string, consolidatedRoot?: string): Promise<PomUpdate[]> {
+    const poms: { pomPath: string; kind: PomKind }[] = [];
+    if (consolidatedRoot) {
+        poms.push({ pomPath: path.join(consolidatedRoot, 'pom.xml'), kind: 'consolidatedRoot' });
+        const dockerBuildDir = path.resolve(consolidatedRoot, DOCKER_BUILD_MODULE);
+        for (const moduleDir of new Set(getModuleDirs(consolidatedRoot))) {
+            poms.push({
+                pomPath: path.join(moduleDir, 'pom.xml'),
+                kind: moduleDir === dockerBuildDir ? 'dockerBuild' : 'integrationProject'
+            });
+        }
+    } else {
+        poms.push({ pomPath: path.join(projectUri, 'pom.xml'), kind: 'integrationProject' });
+    }
+
+    const updates: PomUpdate[] = [];
+    for (const { pomPath, kind } of poms) {
+        if (!fs.existsSync(pomPath)) {
+            continue;
+        }
+        const document = await vscode.workspace.openTextDocument(vscode.Uri.file(pomPath));
+        const { added, valid } = addMissingMavenRepositories(document.getText(), kind);
+        if (!valid) {
+            vscode.window.showWarningMessage(`${pomPath} is not valid XML, so the maven.choreolabs.com repositories `
+                + 'could not be added. Fix the file and reopen the project.');
+        } else if (added.length > 0) {
+            updates.push({ document, kind, added });
+        }
+    }
+    return updates;
+}
+
+/**
+ * The additions are computed again from the current text of each POM which may have
+ * changed while the dialog was open.
+ */
+async function applyPomUpdates(updates: PomUpdate[]): Promise<boolean> {
+    const documents = await Promise.all(updates.map(update => vscode.workspace.openTextDocument(update.document.uri)));
+    const edit = new vscode.WorkspaceEdit();
+    const edited: vscode.TextDocument[] = [];
+    updates.forEach((update, index) => {
+        const document = documents[index];
+        const current = document.getText();
+        const { content, added, valid } = addMissingMavenRepositories(current, update.kind);
+        if (!valid) {
+            vscode.window.showWarningMessage(`${document.uri.fsPath} is not valid XML, so the maven.choreolabs.com `
+                + 'repositories could not be added. Fix the file and reopen the project.');
+        } else if (added.length > 0) {
+            edit.replace(document.uri, new vscode.Range(document.positionAt(0), document.positionAt(current.length)),
+                content);
+            edited.push(document);
+        }
+    });
+    if (!(await vscode.workspace.applyEdit(edit))) {
+        return false;
+    }
+    const saved = await Promise.all(edited.map(document => document.save()));
+    return saved.every(Boolean);
+}
+
+/**
+ * Removes the project from the workspace. For a consolidated project, all of its projects are removed. The folder
+ * is closed when no other folders remain.
+ */
+async function closeProject(projectUri: string, consolidatedRoot?: string): Promise<void> {
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    const belongsToProject = (folder: vscode.WorkspaceFolder) => {
+        const folderPath = path.resolve(folder.uri.fsPath);
+        return consolidatedRoot
+            ? folderPath === path.resolve(consolidatedRoot) || path.dirname(folderPath) === path.resolve(consolidatedRoot)
+            : folderPath === path.resolve(projectUri);
+    };
+    const remaining = folders.filter(folder => !belongsToProject(folder));
+    if (remaining.length === folders.length) {
+        return;
+    }
+    if (remaining.length === 0) {
+        await vscode.commands.executeCommand('workbench.action.closeFolder');
+    } else {
+        vscode.workspace.updateWorkspaceFolders(0, folders.length,
+            ...remaining.map(folder => ({ uri: folder.uri, name: folder.name })));
+    }
+}
+
 export async function setupEnvironment(projectUri: string, isOldProject: boolean): Promise<boolean> {
     try {
         if (!isOldProject) {
             await ensureMavenWrapper(projectUri);
             setupConfigFiles(projectUri);
+            if (!(await ensureRequiredMavenRepositories(projectUri))) {
+                return false;
+            }
         }
         const { miVersionFromPom } = await getProjectSetupDetails(projectUri);
         if (!miVersionFromPom) {
