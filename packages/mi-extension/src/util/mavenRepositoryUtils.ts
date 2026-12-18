@@ -74,7 +74,7 @@ export interface RepositoryUpdateResult {
 
 export interface PomUpdate {
     document: TextDocument;
-    content: string;
+    kind: PomKind;
     added: string[];
 }
 
@@ -103,7 +103,8 @@ export function getPomModules(pomContent: string): string[] {
 
 /**
  * Adds the required Maven repositories that are missing from the project-level {@code <repositories>} and
- * {@code <pluginRepositories>} of the POM.
+ * {@code <pluginRepositories>} of the POM. A repository counts as present when the section has an entry with the same
+ * URL or the same ID.
  */
 export function addMissingMavenRepositories(pomContent: string, kind: PomKind = 'integrationProject'):
     RepositoryUpdateResult {
@@ -124,10 +125,12 @@ export function addMissingMavenRepositories(pomContent: string, kind: PomKind = 
 
     for (const { section, element, repositories } of requiredSections) {
         const location = locations.sections.get(section);
-        const existingUrls = location && !location.selfClosing
-            ? collectUrls(masked.substring(location.contentStart, location.closeStart))
-            : new Set<string>();
-        const missing = repositories.filter(repository => !existingUrls.has(normalizeUrl(repository.url)));
+        const sectionContent = location && !location.selfClosing
+            ? masked.substring(location.contentStart, location.closeStart) : '';
+        const existingUrls = collectValues(sectionContent, 'url', normalizeUrl);
+        const existingIds = collectValues(sectionContent, 'id', id => id.trim());
+        const missing = repositories.filter(repository =>
+            !existingUrls.has(normalizeUrl(repository.url)) && !existingIds.has(repository.id));
         if (missing.length === 0) {
             continue;
         }
@@ -247,8 +250,9 @@ function locateProjectSections(masked: string, sections: string[]):
     return { projectClose, sections: result };
 }
 
-function collectUrls(sectionContent: string): Set<string> {
-    return new Set([...sectionContent.matchAll(/<url>([\s\S]*?)<\/url>/g)].map(match => normalizeUrl(match[1])));
+function collectValues(sectionContent: string, element: string, normalize: (value: string) => string): Set<string> {
+    const pattern = new RegExp(`<${element}>([\\s\\S]*?)</${element}>`, 'g');
+    return new Set([...sectionContent.matchAll(pattern)].map(match => normalize(match[1])));
 }
 
 function normalizeUrl(url: string): string {

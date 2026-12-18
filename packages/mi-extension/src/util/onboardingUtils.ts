@@ -129,15 +129,13 @@ const mavenRepositoryPrompts = new Map<string, Promise<boolean>>();
  * @returns {@code true} if the POMs have the repositories, or they were added
  */
 export async function ensureRequiredMavenRepositories(projectUri: string): Promise<boolean> {
-    const consolidatedRoot = path.dirname(projectUri);
-    const key = isConsolidatedProject(consolidatedRoot) ? consolidatedRoot : projectUri;
+    const consolidatedRoot = findConsolidatedRoot(projectUri);
+    const key = consolidatedRoot ?? projectUri;
     const currentPrompt = mavenRepositoryPrompts.get(key);
     if (currentPrompt) {
         return currentPrompt;
     }
-    const prompt = key === consolidatedRoot
-        ? promptForMissingMavenRepositories(projectUri, consolidatedRoot)
-        : promptForMissingMavenRepositories(projectUri);
+    const prompt = promptForMissingMavenRepositories(projectUri, consolidatedRoot);
     mavenRepositoryPrompts.set(key, prompt);
     try {
         return await prompt;
@@ -146,12 +144,41 @@ export async function ensureRequiredMavenRepositories(projectUri: string): Promi
     }
 }
 
+/**
+ * Returns the consolidated root of the project opened.
+ */
+function findConsolidatedRoot(projectUri: string): string | undefined {
+    if (isConsolidatedProject(projectUri)) {
+        return projectUri;
+    }
+    const parent = path.dirname(projectUri);
+    return isConsolidatedProject(parent) && getModuleDirs(parent).includes(path.resolve(projectUri))
+        ? parent : undefined;
+}
+
+function getModuleDirs(consolidatedRoot: string): string[] {
+    return getPomModules(fs.readFileSync(path.join(consolidatedRoot, 'pom.xml'), 'utf-8'))
+        .map(module => path.resolve(consolidatedRoot, module));
+}
+
 async function promptForMissingMavenRepositories(projectUri: string, consolidatedRoot?: string): Promise<boolean> {
     const updates = await findPomUpdates(projectUri, consolidatedRoot);
     if (updates.length === 0) {
         return true;
     }
+    if (await showMavenRepositoryPrompt(updates, projectUri, consolidatedRoot) === 'update') {
+        if (await applyPomUpdates(updates)) {
+            return true;
+        }
+        vscode.window.showErrorMessage(
+            `Failed to update the pom.xml files of ${path.basename(consolidatedRoot ?? projectUri)}.`);
+    }
+    await closeProject(projectUri, consolidatedRoot);
+    return false;
+}
 
+async function showMavenRepositoryPrompt(updates: PomUpdate[], projectUri: string, consolidatedRoot?: string):
+    Promise<'update' | 'close'> {
     const name = path.basename(consolidatedRoot ?? projectUri);
     let message: string;
     let detail: string;
@@ -182,14 +209,7 @@ async function promptForMissingMavenRepositories(projectUri: string, consolidate
         closeOption
     );
 
-    if (selection === updateOption) {
-        if (await applyPomUpdates(updates)) {
-            return true;
-        }
-        vscode.window.showErrorMessage(`Failed to update the pom.xml files of ${name}.`);
-    }
-    await closeProject(projectUri, consolidatedRoot);
-    return false;
+    return selection === updateOption ? 'update' : 'close';
 }
 
 /**
@@ -199,16 +219,9 @@ async function promptForMissingMavenRepositories(projectUri: string, consolidate
 async function findPomUpdates(projectUri: string, consolidatedRoot?: string): Promise<PomUpdate[]> {
     const poms: { pomPath: string; kind: PomKind }[] = [];
     if (consolidatedRoot) {
-        const rootPomPath = path.join(consolidatedRoot, 'pom.xml');
-        poms.push({ pomPath: rootPomPath, kind: 'consolidatedRoot' });
-        const moduleDirs = getPomModules(fs.readFileSync(rootPomPath, 'utf-8'))
-            .map(module => path.resolve(consolidatedRoot, module));
-        // The project being opened is checked even if the root POM does not list it as a module.
-        if (!moduleDirs.includes(path.resolve(projectUri))) {
-            moduleDirs.push(path.resolve(projectUri));
-        }
+        poms.push({ pomPath: path.join(consolidatedRoot, 'pom.xml'), kind: 'consolidatedRoot' });
         const dockerBuildDir = path.resolve(consolidatedRoot, DOCKER_BUILD_MODULE);
-        for (const moduleDir of new Set(moduleDirs)) {
+        for (const moduleDir of new Set(getModuleDirs(consolidatedRoot))) {
             poms.push({
                 pomPath: path.join(moduleDir, 'pom.xml'),
                 kind: moduleDir === dockerBuildDir ? 'dockerBuild' : 'integrationProject'
@@ -224,27 +237,42 @@ async function findPomUpdates(projectUri: string, consolidatedRoot?: string): Pr
             continue;
         }
         const document = await vscode.workspace.openTextDocument(vscode.Uri.file(pomPath));
-        const { content, added, valid } = addMissingMavenRepositories(document.getText(), kind);
+        const { added, valid } = addMissingMavenRepositories(document.getText(), kind);
         if (!valid) {
             vscode.window.showWarningMessage(`${pomPath} is not valid XML, so the maven.choreolabs.com repositories `
                 + 'could not be added. Fix the file and reopen the project.');
         } else if (added.length > 0) {
-            updates.push({ document, content, added });
+            updates.push({ document, kind, added });
         }
     }
     return updates;
 }
 
+/**
+ * The additions are computed again from the current text of each POM which may have
+ * changed while the dialog was open.
+ */
 async function applyPomUpdates(updates: PomUpdate[]): Promise<boolean> {
+    const documents = await Promise.all(updates.map(update => vscode.workspace.openTextDocument(update.document.uri)));
     const edit = new vscode.WorkspaceEdit();
-    for (const { document, content } of updates) {
-        edit.replace(document.uri,
-            new vscode.Range(document.positionAt(0), document.positionAt(document.getText().length)), content);
-    }
+    const edited: vscode.TextDocument[] = [];
+    updates.forEach((update, index) => {
+        const document = documents[index];
+        const current = document.getText();
+        const { content, added, valid } = addMissingMavenRepositories(current, update.kind);
+        if (!valid) {
+            vscode.window.showWarningMessage(`${document.uri.fsPath} is not valid XML, so the maven.choreolabs.com `
+                + 'repositories could not be added. Fix the file and reopen the project.');
+        } else if (added.length > 0) {
+            edit.replace(document.uri, new vscode.Range(document.positionAt(0), document.positionAt(current.length)),
+                content);
+            edited.push(document);
+        }
+    });
     if (!(await vscode.workspace.applyEdit(edit))) {
         return false;
     }
-    const saved = await Promise.all(updates.map(({ document }) => document.save()));
+    const saved = await Promise.all(edited.map(document => document.save()));
     return saved.every(Boolean);
 }
 
